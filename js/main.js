@@ -4634,6 +4634,241 @@
   const aiDepthStage = document.getElementById("aiDepthStage");
   const mobilePlayerDepthStage = document.getElementById("mobilePlayerDepthStage");
   const mobileAiDepthStage = document.getElementById("mobileAiDepthStage");
+  const desktopCharacterSelectTitle = document.getElementById("desktopCharacterSelectTitle");
+  const desktopCharacterSelectSubtitle = document.getElementById("desktopCharacterSelectSubtitle");
+  const mobileCharacterSelectTitle = document.getElementById("mobileCharacterSelectTitle");
+  const mobileCharacterSelectSubtitle = document.getElementById("mobileCharacterSelectSubtitle");
+  const onlineCharacterStatusPanels = [...document.querySelectorAll("[data-online-character-status]")];
+
+  const ONLINE_SELECTOR_COPY = Object.freeze({
+    desktopTitle: "選擇玩家與 AI 對手",
+    desktopSubtitle: "先點前景或右下後景卡切換目前指定槽位；MAIN 與 SUP 以前景／後景的對角層次呈現，AI SUP 僅能重抽，不能手動選人。",
+    mobileTitle: "選擇玩家與 AI 對手",
+    mobileSubtitle: "先點前景或右下後景卡切換目前指定槽位；MAIN 與 SUP 會以左上／右下對角卡片交換前後位置。",
+  });
+
+  const onlineLobbyMode = {
+    active: false,
+    role: null,
+    roomCode: null,
+    localReady: false,
+    remoteReady: false,
+    hostConnected: false,
+    guestConnected: false,
+    suppressPublish: false,
+  };
+
+  function isOnlineLobbyActive() {
+    return Boolean(onlineLobbyMode.active);
+  }
+
+  function onlineLocalPlayerNumber() {
+    return onlineLobbyMode.role === "guest" ? "PLAYER 2" : "PLAYER 1";
+  }
+
+  function onlineRemotePlayerNumber() {
+    return onlineLobbyMode.role === "guest" ? "PLAYER 1" : "PLAYER 2";
+  }
+
+  function onlineBothConnected() {
+    return Boolean(onlineLobbyMode.hostConnected && onlineLobbyMode.guestConnected);
+  }
+
+  function getOnlineLocalSelection() {
+    const main = getCharacterId?.("player") || "fire";
+    const support = window.AirHockeySupportSystem?.ensureChoice?.("player", main)
+      || window.AirHockeySupportSystem?.getChoice?.("player")
+      || null;
+    return { main, support };
+  }
+
+  function applyOnlineSelectionToSide(side, selection) {
+    if (!selection || typeof selection !== "object") return false;
+    const main = typeof selection.main === "string" && CHARACTER_DATA?.[selection.main]
+      ? selection.main
+      : null;
+    if (!main) return false;
+    const support = typeof selection.support === "string" && CHARACTER_DATA?.[selection.support]
+      ? selection.support
+      : null;
+
+    onlineLobbyMode.suppressPublish = true;
+    try {
+      setCharacter?.(side, main);
+      if (support && support !== main) {
+        window.AirHockeySupportSystem?.setChoice?.(side, support, main, {
+          persist: side === "player",
+          resetUsed: true,
+        });
+      } else {
+        window.AirHockeySupportSystem?.ensureChoice?.(side, main);
+      }
+      applyCharacterColors?.();
+      resetMatchResources?.();
+      return true;
+    } finally {
+      onlineLobbyMode.suppressPublish = false;
+    }
+  }
+
+  function updateOnlineCharacterLobbyUI() {
+    const active = isOnlineLobbyActive();
+    characterSelectOverlay?.classList.toggle("online-lobby-mode", active);
+    characterSelectOverlay?.classList.toggle("online-local-ready", active && onlineLobbyMode.localReady);
+    document.body.classList.toggle("online-character-lobby", active);
+
+    onlineCharacterStatusPanels.forEach((panel) => { panel.hidden = !active; });
+    if (!active) {
+      if (desktopCharacterSelectTitle) desktopCharacterSelectTitle.textContent = ONLINE_SELECTOR_COPY.desktopTitle;
+      if (desktopCharacterSelectSubtitle) desktopCharacterSelectSubtitle.textContent = ONLINE_SELECTOR_COPY.desktopSubtitle;
+      if (mobileCharacterSelectTitle) mobileCharacterSelectTitle.textContent = ONLINE_SELECTOR_COPY.mobileTitle;
+      if (mobileCharacterSelectSubtitle) mobileCharacterSelectSubtitle.textContent = ONLINE_SELECTOR_COPY.mobileSubtitle;
+      document.querySelectorAll('[data-online-side-label="local-main"]').forEach((el) => { el.textContent = "玩家 MAIN"; });
+      document.querySelectorAll('[data-online-side-label="local-support"]').forEach((el) => { el.textContent = "玩家 SUP"; });
+      document.querySelectorAll('[data-online-side-label="remote-main"]').forEach((el) => { el.textContent = "AI MAIN"; });
+      document.querySelectorAll('[data-online-side-label="remote-support"]').forEach((el) => { el.textContent = "AI SUP・AUTO"; });
+      [aiPickSlot, aiSupportPickSlot, mobileAiPickButton, mobileAiSupportPickButton].forEach((button) => {
+        if (button) button.disabled = false;
+      });
+      [challengeModeButton, mobileChallengeModeButton].forEach((button) => {
+        if (button) button.disabled = false;
+      });
+      return;
+    }
+
+    const localNumber = onlineLocalPlayerNumber();
+    const remoteNumber = onlineRemotePlayerNumber();
+    const roleTitle = onlineLobbyMode.role === "guest" ? "你是 PLAYER 2" : "你是 PLAYER 1";
+    if (desktopCharacterSelectTitle) desktopCharacterSelectTitle.textContent = `網路對戰選角｜${roleTitle}`;
+    if (mobileCharacterSelectTitle) mobileCharacterSelectTitle.textContent = `網路對戰選角｜${roleTitle}`;
+    if (desktopCharacterSelectSubtitle) desktopCharacterSelectSubtitle.textContent = "你只能調整左側自己的 MAIN 與 SUP；右側角色由對手裝置即時同步。選好後按「準備完成」。";
+    if (mobileCharacterSelectSubtitle) mobileCharacterSelectSubtitle.textContent = "只能調整自己的 MAIN 與 SUP；對手角色會即時同步。選好後按「準備完成」。";
+
+    document.querySelectorAll('[data-online-side-label="local-main"]').forEach((el) => { el.textContent = `你 ${localNumber} MAIN`; });
+    document.querySelectorAll('[data-online-side-label="local-support"]').forEach((el) => { el.textContent = `你 ${localNumber} SUP`; });
+    document.querySelectorAll('[data-online-side-label="remote-main"]').forEach((el) => { el.textContent = `對手 ${remoteNumber} MAIN`; });
+    document.querySelectorAll('[data-online-side-label="remote-support"]').forEach((el) => { el.textContent = `對手 ${remoteNumber} SUP`; });
+
+    document.querySelectorAll("[data-online-room-code]").forEach((el) => { el.textContent = onlineLobbyMode.roomCode || "ONLINE"; });
+    document.querySelectorAll("[data-online-local-label]").forEach((el) => { el.textContent = `你 ${localNumber}`; });
+    document.querySelectorAll("[data-online-remote-label]").forEach((el) => { el.textContent = `對手 ${remoteNumber}`; });
+    document.querySelectorAll("[data-online-local-ready]").forEach((el) => { el.textContent = onlineLobbyMode.localReady ? "READY" : "選角中"; });
+    document.querySelectorAll("[data-online-remote-ready]").forEach((el) => {
+      el.textContent = !onlineBothConnected() ? "未連線" : (onlineLobbyMode.remoteReady ? "READY" : "選角中");
+    });
+    document.querySelectorAll(".online-character-player.local").forEach((el) => {
+      el.classList.toggle("is-ready", onlineLobbyMode.localReady);
+      el.classList.toggle("is-offline", false);
+    });
+    document.querySelectorAll(".online-character-player.remote").forEach((el) => {
+      el.classList.toggle("is-ready", onlineLobbyMode.remoteReady);
+      el.classList.toggle("is-offline", !onlineBothConnected());
+    });
+
+    let message = "等待雙方完成選角。";
+    if (!onlineBothConnected()) message = "對手連線中斷；房間仍保留，等待重新連線。";
+    else if (onlineLobbyMode.localReady && onlineLobbyMode.remoteReady) message = "雙方準備完成｜本版已完成選角與準備同步，下一階段接入實際戰鬥同步。";
+    else if (onlineLobbyMode.localReady) message = "你已準備｜等待對手完成選角。再次點擊可取消準備。";
+    else if (onlineLobbyMode.remoteReady) message = "對手已準備｜完成你的選角後按下準備。";
+    document.querySelectorAll("[data-online-character-message]").forEach((el) => { el.textContent = message; });
+
+    [aiPickSlot, aiSupportPickSlot, mobileAiPickButton, mobileAiSupportPickButton].forEach((button) => {
+      if (button) button.disabled = true;
+    });
+    [challengeModeButton, mobileChallengeModeButton].forEach((button) => {
+      if (button) button.disabled = true;
+    });
+
+    const startText = !onlineBothConnected()
+      ? "等待對手"
+      : (onlineLobbyMode.localReady && onlineLobbyMode.remoteReady)
+        ? "雙方已準備"
+        : onlineLobbyMode.localReady
+          ? "取消準備"
+          : "準備完成";
+    [characterStartButton, mobileCharacterStartButton].forEach((button) => {
+      if (!button) return;
+      button.textContent = startText;
+      button.disabled = !onlineBothConnected() || (onlineLobbyMode.localReady && onlineLobbyMode.remoteReady);
+      button.classList.toggle("is-ready", onlineLobbyMode.localReady && !onlineLobbyMode.remoteReady);
+      button.classList.toggle("is-both-ready", onlineLobbyMode.localReady && onlineLobbyMode.remoteReady);
+    });
+
+    if (activeSideIndicator) activeSideIndicator.textContent = `目前指定：你 ${localNumber} ${activeCharacterPickTarget === "support" ? "SUP" : "MAIN"}`;
+    if (mobileActiveSideLabel) mobileActiveSideLabel.textContent = `目前調整：你 ${localNumber} ${activeCharacterPickTarget === "support" ? "SUP" : "MAIN"}`;
+  }
+
+  function notifyOnlineSelectionChanged() {
+    if (!isOnlineLobbyActive() || onlineLobbyMode.suppressPublish) return;
+    if (onlineLobbyMode.localReady) onlineLobbyMode.localReady = false;
+    updateOnlineCharacterLobbyUI();
+    window.NeonOnlineBattleUI?.publishLobbySelection?.(getOnlineLocalSelection(), false);
+  }
+
+  function enterOnlineCharacterLobby(payload = {}) {
+    const role = payload.role === "guest" ? "guest" : "host";
+    const room = payload.room || {};
+    onlineLobbyMode.active = true;
+    onlineLobbyMode.role = role;
+    onlineLobbyMode.roomCode = payload.code || room.code || onlineLobbyMode.roomCode;
+    onlineLobbyMode.hostConnected = Boolean(room.hostConnected);
+    onlineLobbyMode.guestConnected = Boolean(room.guestConnected);
+    const localKey = role;
+    const remoteKey = role === "host" ? "guest" : "host";
+    const localLobby = room.lobby?.[localKey] || {};
+    const remoteLobby = room.lobby?.[remoteKey] || {};
+    onlineLobbyMode.localReady = Boolean(localLobby.ready);
+    onlineLobbyMode.remoteReady = Boolean(remoteLobby.ready);
+
+    state.challengeMode = false;
+    if (state.challenge?.active) clearChallengeRun({ preserveMode: false });
+    if (localLobby.selection) applyOnlineSelectionToSide("player", localLobby.selection);
+    if (remoteLobby.selection) applyOnlineSelectionToSide("ai", remoteLobby.selection);
+
+    state.characterLocked = false;
+    document.body.classList.add("character-select-open");
+    characterSelectOverlay?.classList.add("show");
+    activeCharacterPickSide = "player";
+    if (activeCharacterPickTarget !== "support") activeCharacterPickTarget = "main";
+    stageFocusState.player = activeCharacterPickTarget;
+    syncCharacterSelectionUI();
+    updateOnlineCharacterLobbyUI();
+    window.AirHockeyMusic?.enterCharacterSelect?.();
+    window.NeonResponsiveLayout?.requestFit?.();
+  }
+
+  function applyOnlineRoomState(room = {}) {
+    if (!isOnlineLobbyActive()) return;
+    onlineLobbyMode.roomCode = room.code || onlineLobbyMode.roomCode;
+    onlineLobbyMode.hostConnected = Boolean(room.hostConnected);
+    onlineLobbyMode.guestConnected = Boolean(room.guestConnected);
+    const localKey = onlineLobbyMode.role;
+    const remoteKey = localKey === "host" ? "guest" : "host";
+    const localLobby = room.lobby?.[localKey] || {};
+    const remoteLobby = room.lobby?.[remoteKey] || {};
+    onlineLobbyMode.localReady = Boolean(localLobby.ready);
+    onlineLobbyMode.remoteReady = Boolean(remoteLobby.ready);
+    if (localLobby.selection) applyOnlineSelectionToSide("player", localLobby.selection);
+    if (remoteLobby.selection) applyOnlineSelectionToSide("ai", remoteLobby.selection);
+    syncCharacterSelectionUI();
+    updateOnlineCharacterLobbyUI();
+  }
+
+  function exitOnlineCharacterLobby() {
+    onlineLobbyMode.active = false;
+    onlineLobbyMode.role = null;
+    onlineLobbyMode.roomCode = null;
+    onlineLobbyMode.localReady = false;
+    onlineLobbyMode.remoteReady = false;
+    onlineLobbyMode.hostConnected = false;
+    onlineLobbyMode.guestConnected = false;
+    characterSelectOverlay?.classList.remove("online-lobby-mode", "online-local-ready");
+    document.body.classList.remove("online-character-lobby");
+    syncChallengeModeUI();
+    syncCharacterSelectionUI();
+    updateOnlineCharacterLobbyUI();
+    window.NeonResponsiveLayout?.requestFit?.();
+  }
 
   function resetMatch() {
     state.debugBrickClearPending = false;
@@ -4697,26 +4932,38 @@
   }
 
   function syncChallengeModeUI() {
-    const enabled = Boolean(state.challengeMode);
+    const online = isOnlineLobbyActive();
+    const enabled = !online && Boolean(state.challengeMode);
     [challengeModeButton, mobileChallengeModeButton].forEach((button) => {
       if (!button) return;
       button.classList.toggle("is-challenge", enabled);
       button.setAttribute("aria-pressed", String(enabled));
+      button.disabled = online;
       const label = button.querySelector(".mode-switch-name");
       const detail = button.querySelector(".mode-switch-hint");
-      if (label) label.textContent = enabled ? "挑戰全員" : "對戰模式";
-      if (detail) detail.textContent = enabled ? "點擊切換｜連戰 5 位 AI" : "點擊切換｜單場 BO3";
-      const modeName = enabled ? "挑戰全員" : "對戰模式";
-      button.setAttribute("aria-label", `目前為${modeName}，點擊切換模式`);
-      button.title = `目前：${modeName}｜點擊切換`;
+      if (online) {
+        if (label) label.textContent = "網路對戰";
+        if (detail) detail.textContent = `${onlineLocalPlayerNumber()}｜私人房間`;
+        button.setAttribute("aria-label", "網路對戰期間無法切換 AI 模式");
+        button.title = "網路對戰期間模式已鎖定";
+      } else {
+        if (label) label.textContent = enabled ? "挑戰全員" : "對戰模式";
+        if (detail) detail.textContent = enabled ? "點擊切換｜連戰 5 位 AI" : "點擊切換｜單場 BO3";
+        const modeName = enabled ? "挑戰全員" : "對戰模式";
+        button.setAttribute("aria-label", `目前為${modeName}，點擊切換模式`);
+        button.title = `目前：${modeName}｜點擊切換`;
+      }
     });
 
     [characterStartButton, mobileCharacterStartButton].forEach((button) => {
-      if (!button) return;
+      if (!button || online) return;
       button.classList.toggle("is-challenge", enabled);
       button.textContent = enabled ? "開始挑戰" : "開始戰鬥";
+      button.disabled = false;
+      button.classList.remove("is-ready", "is-both-ready");
     });
     characterSelectOverlay?.classList.toggle("challenge-mode-selected", enabled);
+    if (online) updateOnlineCharacterLobbyUI();
   }
 
   function setChallengeMode(enabled) {
@@ -4726,6 +4973,7 @@
 
   function toggleChallengeMode(evt) {
     stopSelectorButton(evt);
+    if (isOnlineLobbyActive()) return;
     setChallengeMode(!state.challengeMode);
   }
 
@@ -4931,16 +5179,20 @@
 
   function updatePickerActionState() {
     const aiSupportFocus = isAiSupportFocus();
-    sharedCharacterStrip?.classList.toggle("selection-locked", aiSupportFocus);
-    mobileCharacterGrid?.classList.toggle("selection-locked", aiSupportFocus);
-    if (playerPrevCharacter) playerPrevCharacter.disabled = aiSupportFocus;
-    if (playerNextCharacter) playerNextCharacter.disabled = aiSupportFocus;
+    const onlineLocked = isOnlineLobbyActive() && onlineLobbyMode.localReady;
+    const stripLocked = aiSupportFocus || onlineLocked;
+    sharedCharacterStrip?.classList.toggle("selection-locked", stripLocked);
+    mobileCharacterGrid?.classList.toggle("selection-locked", stripLocked);
+    if (playerPrevCharacter) playerPrevCharacter.disabled = stripLocked;
+    if (playerNextCharacter) playerNextCharacter.disabled = stripLocked;
     if (desktopRandomButton) {
+      desktopRandomButton.disabled = onlineLocked;
       desktopRandomButton.textContent = aiSupportFocus ? "↻ 重抽 AI 支援" : "? 隨機";
       desktopRandomButton.classList.toggle("ai-support-reroll", aiSupportFocus);
       desktopRandomButton.setAttribute("aria-label", aiSupportFocus ? "重新抽選 AI 支援角色" : "替目前指定槽位隨機選擇角色");
     }
     if (mobileRandomButton) {
+      mobileRandomButton.disabled = onlineLocked;
       mobileRandomButton.textContent = aiSupportFocus ? "↻ 重抽 AI 支援" : "? 隨機";
       mobileRandomButton.classList.toggle("ai-support-reroll", aiSupportFocus);
       mobileRandomButton.setAttribute("aria-label", aiSupportFocus ? "重新抽選 AI 支援角色" : "替目前指定槽位隨機選擇角色");
@@ -4948,6 +5200,10 @@
   }
 
   function selectCharacterPickSide(side, target = "main") {
+    if (isOnlineLobbyActive() && (side === "ai" || onlineLobbyMode.localReady)) {
+      updateOnlineCharacterLobbyUI();
+      return;
+    }
     activeCharacterPickSide = side === "ai" ? "ai" : "player";
     activeCharacterPickTarget = target === "support" ? "support" : "main";
     stageFocusState[activeCharacterPickSide] = activeCharacterPickTarget;
@@ -5107,9 +5363,10 @@
       if (!ch) continue;
       const button = document.createElement("button");
       button.type = "button";
+      button.dataset.characterId = id;
       const illegalSupport = activeCharacterPickTarget === "support" && id === getCharacterId?.(activeCharacterPickSide);
       button.className = `duel-character-chip ${id === current ? "current" : ""}`;
-      button.disabled = illegalSupport || aiSupportFocus;
+      button.disabled = illegalSupport || aiSupportFocus || (isOnlineLobbyActive() && onlineLobbyMode.localReady);
       button.classList.toggle("support-illegal", illegalSupport);
       button.classList.toggle("selection-locked", aiSupportFocus);
       button.style.setProperty("--char-main", ch.primary);
@@ -5171,9 +5428,10 @@
       if (!ch) continue;
       const button = document.createElement("button");
       button.type = "button";
+      button.dataset.characterId = id;
       const illegalSupport = activeCharacterPickTarget === "support" && !isRandom && id === getCharacterId?.(activeCharacterPickSide);
       button.className = `mobile-character-card ${id === current ? "current" : ""} ${isRandom ? "random-card" : ""}`;
-      button.disabled = illegalSupport || aiSupportFocus;
+      button.disabled = illegalSupport || aiSupportFocus || (isOnlineLobbyActive() && onlineLobbyMode.localReady);
       button.classList.toggle("support-illegal", illegalSupport);
       button.classList.toggle("selection-locked", aiSupportFocus);
       button.style.setProperty("--char-main", ch.primary);
@@ -5289,9 +5547,11 @@
       aiCharacterPreview.textContent = `${playerCharacter.codename || playerCharacter.name}｜${playerCharacter.name}　VS　${aiCharacter.codename || aiCharacter.name}｜${aiCharacter.name}`;
       aiCharacterPreview.style.color = "#7cffc7";
     }
+    updateOnlineCharacterLobbyUI();
   }
 
   function chooseCharacter(side, nextId, options = {}) {
+    if (isOnlineLobbyActive() && (side !== "player" || onlineLobbyMode.localReady)) return;
     const ids = getFallbackCharacterList();
     const mainId = getCharacterId?.(side);
     let resolvedId = nextId;
@@ -5318,9 +5578,11 @@
     resetMatchResources?.();
     syncCharacterSelectionUI();
     drawTable?.();
+    notifyOnlineSelectionChanged();
   }
 
   function stepCharacter(side, step, target = activeCharacterPickTarget) {
+    if (isOnlineLobbyActive() && (side !== "player" || onlineLobbyMode.localReady)) return;
     if (side === "ai" && target === "support") return;
     const current = target === "support"
       ? (window.AirHockeySupportSystem?.getChoice?.(side) || "fire")
@@ -5423,6 +5685,7 @@
     warmupCharacterPortraits();
     characterSelectOverlay?.classList.add("show");
     updateCharacterSelectionUI();
+    updateOnlineCharacterLobbyUI();
     window.AirHockeyMusic?.enterCharacterSelect?.();
   }
 
@@ -5553,6 +5816,10 @@
   }
 
   function lockCharacterSelectionAndStart() {
+    if (isOnlineLobbyActive()) {
+      window.NeonOnlineBattleUI?.toggleReady?.();
+      return;
+    }
     if (state.vsTransitionPlaying || state.challengeTransitionPlaying) return;
     ensureAudio();
     if (state.challengeMode) prepareChallengeRun();
@@ -5727,6 +5994,7 @@
     state.characterLocked = false;
     document.body.classList.add("character-select-open");
     updateCharacterSelectionUI();
+    updateOnlineCharacterLobbyUI();
     characterSelectOverlay?.classList.add("show");
     window.AirHockeyMusic?.enterCharacterSelect?.();
     closePauseOverlay?.();
@@ -5807,6 +6075,20 @@
     if (!isUiPointerTarget(evt)) evt.preventDefault();
     pointer.active = false;
   });
+
+  window.NeonOnlineCharacterLobby = Object.freeze({
+    enter: enterOnlineCharacterLobby,
+    applyRoomState: applyOnlineRoomState,
+    exit: exitOnlineCharacterLobby,
+    getSelection: () => ({ ...getOnlineLocalSelection() }),
+    getState: () => ({ ...onlineLobbyMode }),
+    setReady(ready) {
+      onlineLobbyMode.localReady = Boolean(ready);
+      updatePickerActionState();
+      updateOnlineCharacterLobbyUI();
+    },
+  });
+  window.dispatchEvent(new CustomEvent("neon-online-character-adapter-ready"));
 
   startButton?.addEventListener("click", handleStartClick);
   quickStartButton?.addEventListener("click", handleStartClick);

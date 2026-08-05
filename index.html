@@ -6,7 +6,7 @@
   <!-- 部署 Cloudflare Worker 後，把 content 改成實際 workers.dev 網址。 -->
   <meta name="neon-online-worker" content="https://neon-brick-battle-online.youjianchonglangshou.workers.dev" />
   <title>Neon Brick Battle｜霓虹破陣</title>
-  <link rel="stylesheet" href="style.css?v=93-4-cloudflare-room-live" />
+  <link rel="stylesheet" href="style.css?v=93-5-online-character-ready" />
   <!-- v54: 提早預載六張角色大頭貼縮圖，讓網路環境下也能盡快完成解碼，
        降低玩家極早期就出大絕時「圖片還沒準備好」的機率。
        就算沒下載完，大絕 HUD 仍會安全退回球體 icon，不影響遊戲運作。 -->
@@ -99,13 +99,20 @@
           <div id="characterSelectOverlay" class="character-select-overlay show" aria-live="polite">
             <div id="desktopCharacterPanel" class="character-select-panel character-select-panel-duel">
               <p class="character-eyebrow">Character Select</p>
-              <h2>選擇玩家與 AI 對手</h2>
-              <p class="character-subtitle duel-subtitle">先點前景或右下後景卡切換目前指定槽位；MAIN 與 SUP 以前景／後景的對角層次呈現，AI SUP 僅能重抽，不能手動選人。</p>
+              <h2 id="desktopCharacterSelectTitle">選擇玩家與 AI 對手</h2>
+              <p id="desktopCharacterSelectSubtitle" class="character-subtitle duel-subtitle">先點前景或右下後景卡切換目前指定槽位；MAIN 與 SUP 以前景／後景的對角層次呈現，AI SUP 僅能重抽，不能手動選人。</p>
+
+              <section class="online-character-status" data-online-character-status hidden aria-live="polite">
+                <span class="online-character-player local"><i></i><b data-online-local-label>你</b><em data-online-local-ready>選角中</em></span>
+                <strong data-online-room-code>NBR-XXXXXX</strong>
+                <span class="online-character-player remote"><i></i><b data-online-remote-label>對手</b><em data-online-remote-ready>等待中</em></span>
+                <small data-online-character-message>雙方連線後，各自只能調整自己的 MAIN 與 SUP。</small>
+              </section>
 
               <div class="duel-summary-row duel-summary-depth-row">
                 <section id="playerDepthStage" class="depth-side-stage player-stage focus-main" data-pick-side="player">
                   <button id="playerPickSlot" class="duel-side-card depth-layer-card depth-main-card active" type="button" data-pick-side="player" aria-label="玩家主戰角色">
-                    <div class="side-label depth-card-label">玩家 MAIN</div>
+                    <div class="side-label depth-card-label" data-online-side-label="local-main">玩家 MAIN</div>
                     <div class="current-character-frame" style="--char-main:#ff5a2f;--char-sub:#ffc94d;">
                       <span id="playerCharacterOrb" class="large-character-orb"></span>
                       <strong id="selectedPlayerPreview">熔岩光束</strong>
@@ -113,7 +120,7 @@
                     </div>
                   </button>
                   <button id="playerSupportPickSlot" class="duel-side-card support-pick-slot depth-layer-card depth-support-card player-support-slot" type="button" aria-label="指定玩家支援角色">
-                    <div class="side-label depth-card-label">玩家 SUP</div>
+                    <div class="side-label depth-card-label" data-online-side-label="local-support">玩家 SUP</div>
                     <div class="current-character-frame support-character-frame">
                       <span id="playerSupportOrb" class="large-character-orb support-large-orb"></span>
                       <strong class="card-copy-spacer" aria-hidden="true"></strong>
@@ -126,7 +133,7 @@
 
                 <section id="aiDepthStage" class="depth-side-stage ai-stage focus-main" data-pick-side="ai">
                   <button id="aiPickSlot" class="duel-side-card depth-layer-card depth-main-card" type="button" data-pick-side="ai" aria-label="AI 對手主戰角色">
-                    <div class="side-label depth-card-label">AI MAIN</div>
+                    <div class="side-label depth-card-label" data-online-side-label="remote-main">AI MAIN</div>
                     <div class="current-character-frame" style="--char-main:#9b5cff;--char-sub:#4b1d8f;">
                       <span id="aiCharacterOrb" class="large-character-orb"></span>
                       <strong id="selectedAiPreview">量子換位</strong>
@@ -134,7 +141,7 @@
                     </div>
                   </button>
                   <button id="aiSupportPickSlot" class="duel-side-card support-pick-slot depth-layer-card depth-support-card ai-support-slot" type="button" aria-label="AI 支援角色，自動選擇">
-                    <div class="side-label depth-card-label">AI SUP・AUTO</div>
+                    <div class="side-label depth-card-label" data-online-side-label="remote-support">AI SUP・AUTO</div>
                     <div class="current-character-frame support-character-frame">
                       <span id="aiSupportOrb" class="large-character-orb support-large-orb"></span>
                       <strong class="card-copy-spacer" aria-hidden="true"></strong>
@@ -187,19 +194,26 @@
             <div id="mobileCharacterPanel" class="mobile-character-select-panel" aria-hidden="true">
               <div class="mobile-character-scroll-body">
               <p class="character-eyebrow">Character Select</p>
-              <h2>選擇玩家與 AI 對手</h2>
-              <p class="mobile-character-subtitle">先點前景或右下後景卡切換目前指定槽位；MAIN 與 SUP 會以左上／右下對角卡片交換前後位置。</p>
+              <h2 id="mobileCharacterSelectTitle">選擇玩家與 AI 對手</h2>
+              <p id="mobileCharacterSelectSubtitle" class="mobile-character-subtitle">先點前景或右下後景卡切換目前指定槽位；MAIN 與 SUP 會以左上／右下對角卡片交換前後位置。</p>
+
+              <section class="online-character-status mobile-online-character-status" data-online-character-status hidden aria-live="polite">
+                <span class="online-character-player local"><i></i><b data-online-local-label>你</b><em data-online-local-ready>選角中</em></span>
+                <strong data-online-room-code>NBR-XXXXXX</strong>
+                <span class="online-character-player remote"><i></i><b data-online-remote-label>對手</b><em data-online-remote-ready>等待中</em></span>
+                <small data-online-character-message>雙方連線後，各自只能調整自己的 MAIN 與 SUP。</small>
+              </section>
 
               <div class="mobile-duel-summary mobile-depth-summary">
                 <section id="mobilePlayerDepthStage" class="mobile-depth-stage player-stage focus-main">
                   <button id="mobilePlayerPickButton" class="mobile-side-pick mobile-depth-card mobile-main-card active" type="button" data-pick-side="player" aria-label="指定玩家主戰角色">
-                    <span class="mobile-side-tag mobile-depth-label">玩家 MAIN</span>
+                    <span class="mobile-side-tag mobile-depth-label" data-online-side-label="local-main">玩家 MAIN</span>
                     <span id="mobilePlayerOrb" class="mobile-preview-orb"></span>
                     <strong id="mobilePlayerName" class="card-copy-spacer" aria-hidden="true">熔岩光束</strong>
                     <small id="mobilePlayerRole" class="card-copy-spacer" aria-hidden="true">火力型</small>
                   </button>
                   <button id="mobilePlayerSupportPickButton" class="mobile-side-pick mobile-support-pick mobile-depth-card mobile-support-card" type="button" aria-label="指定玩家支援角色">
-                    <span class="mobile-side-tag mobile-depth-label">玩家 SUP</span>
+                    <span class="mobile-side-tag mobile-depth-label" data-online-side-label="local-support">玩家 SUP</span>
                     <span id="mobilePlayerSupportOrb" class="mobile-preview-orb"></span>
                     <strong class="card-copy-spacer" aria-hidden="true"></strong>
                     <small class="card-copy-spacer" aria-hidden="true"></small>
@@ -210,13 +224,13 @@
 
                 <section id="mobileAiDepthStage" class="mobile-depth-stage ai-stage focus-main">
                   <button id="mobileAiPickButton" class="mobile-side-pick mobile-depth-card mobile-main-card" type="button" data-pick-side="ai" aria-label="指定 AI 主戰角色">
-                    <span class="mobile-side-tag mobile-depth-label">AI MAIN</span>
+                    <span class="mobile-side-tag mobile-depth-label" data-online-side-label="remote-main">AI MAIN</span>
                     <span id="mobileAiOrb" class="mobile-preview-orb"></span>
                     <strong id="mobileAiName" class="card-copy-spacer" aria-hidden="true">量子換位</strong>
                     <small id="mobileAiRole" class="card-copy-spacer" aria-hidden="true">逆轉型</small>
                   </button>
                   <button id="mobileAiSupportPickButton" class="mobile-side-pick mobile-ai-support-card mobile-depth-card mobile-support-card" type="button" aria-label="AI 支援角色由系統自動選擇">
-                    <span class="mobile-side-tag mobile-depth-label">AI SUP・AUTO</span>
+                    <span class="mobile-side-tag mobile-depth-label" data-online-side-label="remote-support">AI SUP・AUTO</span>
                     <span id="mobileAiSupportOrb" class="mobile-preview-orb"></span>
                     <strong class="card-copy-spacer" aria-hidden="true"></strong>
                     <small class="card-copy-spacer" aria-hidden="true"></small>
@@ -711,18 +725,18 @@
   </section>
     <script defer src="js/character-content.js?v=50bundle"></script>
     <script defer src="js/character-story.js?v=86shared"></script>
-    <script defer src="js/character-select.js?v=93-4-cloudflare-room-live"></script>
+    <script defer src="js/character-select.js?v=93-5-online-character-ready"></script>
     <script defer src="js/character-ai-profiles.js?v=91supportai"></script>
     <script defer src="js/support-system.js?v=91supportdualrage-layout31"></script>
     <script defer src="js/character-portraits.js?v=52thumb"></script>
     <script defer src="js/character-avatar-renderer.js?v=52domimg"></script>
     <script defer src="js/feedback.js?v=79sfxphase2"></script>
     <script defer src="js/music-selector.js?v=86shared"></script>
-    <script defer src="js/online-battle.js?v=93-4-cloudflare-room-live"></script>
+    <script defer src="js/online-battle.js?v=93-5-online-character-ready"></script>
     <script defer src="js/settings-ui.js?v=91supportdualrage"></script>
     <script defer src="js/battle-ultimate-hud.js?v=92battleonly1"></script>
     <script defer src="js/mobile-controls.js?v=91supportdualrage-layout31"></script>
-    <script defer src="js/main.js?v=92battleonly1"></script>
+    <script defer src="js/main.js?v=93-5-online-character-ready"></script>
     <script defer src="js/renderer/render-profile-mobile.js?v=89"></script>
     <script defer src="js/renderer/render-profile-desktop.js?v=89"></script>
     <script defer src="js/renderer/effects-mobile.js?v=89"></script>

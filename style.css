@@ -8703,3 +8703,186 @@ body.online-room-open{overflow:hidden!important;}
 @media (max-width:390px){
   .online-guest-credential-grid{grid-template-columns:1fr;}
 }
+
+/* v93.5: online character selection + ready-state synchronization */
+.online-create-intro[hidden],
+.online-join-form[hidden],
+.online-host-lobby[hidden],
+.online-guest-lobby[hidden],
+.online-room-view[hidden],
+[data-online-character-status][hidden]{
+  display:none!important;
+}
+
+.online-character-status{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  align-items:center;
+  gap:8px;
+  margin:7px 0 9px;
+  padding:8px 10px;
+  border:1px solid rgba(77,255,202,.26);
+  border-radius:13px;
+  background:linear-gradient(100deg,rgba(12,48,57,.78),rgba(18,25,63,.78));
+  box-shadow:inset 0 0 18px rgba(68,255,204,.035),0 0 16px rgba(51,255,199,.055);
+}
+.online-character-status > strong{
+  color:#7dffd7;
+  font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  font-size:.54rem;
+  font-weight:1000;
+  letter-spacing:.09em;
+  white-space:nowrap;
+}
+.online-character-status > small{
+  grid-column:1/-1;
+  color:#99adbd;
+  font-size:.48rem;
+  font-weight:850;
+  line-height:1.35;
+  text-align:center;
+}
+.online-character-player{
+  min-width:0;
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;
+  gap:6px;
+}
+.online-character-player.remote{text-align:right;}
+.online-character-player i{
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  background:#5affc8;
+  box-shadow:0 0 10px rgba(67,255,195,.8);
+}
+.online-character-player.remote i{order:3;}
+.online-character-player b{
+  overflow:hidden;
+  color:#f1fbff;
+  font-size:.54rem;
+  font-weight:1000;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.online-character-player em{
+  padding:2px 6px;
+  border:1px solid rgba(255,255,255,.12);
+  border-radius:999px;
+  color:#9fb0c2;
+  font-size:.40rem;
+  font-style:normal;
+  font-weight:1000;
+  white-space:nowrap;
+}
+.online-character-player.is-ready em{
+  border-color:rgba(77,255,194,.38);
+  color:#6effcf;
+  background:rgba(46,255,189,.08);
+}
+.online-character-player.is-offline i{
+  background:#7c667e;
+  box-shadow:none;
+}
+.online-character-player.is-offline em{color:#d7a7b7;}
+
+.character-select-overlay.online-lobby-mode .challenge-mode-button{
+  pointer-events:none;
+  opacity:.48;
+  filter:saturate(.45);
+}
+.character-select-overlay.online-lobby-mode [data-pick-side="ai"],
+.character-select-overlay.online-lobby-mode #aiSupportPickSlot,
+.character-select-overlay.online-lobby-mode #mobileAiPickButton,
+.character-select-overlay.online-lobby-mode #mobileAiSupportPickButton{
+  cursor:not-allowed!important;
+}
+.character-select-overlay.online-lobby-mode .ai-stage{
+  opacity:.82;
+}
+.character-select-overlay.online-lobby-mode .ai-stage::after{
+  content:"REMOTE";
+  position:absolute;
+  right:5px;
+  bottom:5px;
+  z-index:9;
+  padding:2px 6px;
+  border:1px solid rgba(135,116,255,.28);
+  border-radius:999px;
+  background:rgba(24,18,55,.82);
+  color:#c6b9ff;
+  font-size:.36rem;
+  font-weight:1000;
+  letter-spacing:.08em;
+  pointer-events:none;
+}
+.character-select-overlay.online-lobby-mode.online-local-ready .player-stage,
+.character-select-overlay.online-lobby-mode.online-local-ready .duel-roster-panel,
+.character-select-overlay.online-lobby-mode.online-local-ready .mobile-picker-toolbar,
+.character-select-overlay.online-lobby-mode.online-local-ready .mobile-character-grid{
+  opacity:.58;
+}
+.character-select-overlay.online-lobby-mode.online-local-ready .player-stage,
+.character-select-overlay.online-lobby-mode.online-local-ready .duel-character-strip,
+.character-select-overlay.online-lobby-mode.online-local-ready .character-arrow,
+.character-select-overlay.online-lobby-mode.online-local-ready .desktop-random-button,
+.character-select-overlay.online-lobby-mode.online-local-ready .mobile-picker-toolbar button,
+.character-select-overlay.online-lobby-mode.online-local-ready .mobile-character-grid button{
+  pointer-events:none!important;
+}
+.character-select-overlay.online-lobby-mode #characterStartButton,
+.character-select-overlay.online-lobby-mode #mobileCharacterStartButton{
+  min-width:92px;
+  background:linear-gradient(105deg,#17dca8,#5d7bff)!important;
+  color:#031b21!important;
+  box-shadow:0 0 18px rgba(47,255,194,.22)!important;
+}
+.character-select-overlay.online-lobby-mode #characterStartButton.is-ready,
+.character-select-overlay.online-lobby-mode #mobileCharacterStartButton.is-ready{
+  background:linear-gradient(105deg,#994765,#6e43a8)!important;
+  color:#fff2f6!important;
+}
+.character-select-overlay.online-lobby-mode #characterStartButton.is-both-ready,
+.character-select-overlay.online-lobby-mode #mobileCharacterStartButton.is-both-ready{
+  background:linear-gradient(105deg,#31f1b4,#7c6cff)!important;
+  color:#061c25!important;
+  animation:onlineReadyPulse .85s ease-in-out infinite alternate;
+}
+.character-select-overlay.online-lobby-mode #characterStartButton:disabled,
+.character-select-overlay.online-lobby-mode #mobileCharacterStartButton:disabled{
+  cursor:not-allowed;
+  opacity:.58;
+  animation:none;
+}
+@keyframes onlineReadyPulse{
+  from{box-shadow:0 0 12px rgba(52,255,195,.18)}
+  to{box-shadow:0 0 26px rgba(88,255,211,.40)}
+}
+
+.mobile-online-character-status{
+  margin:7px 0 10px;
+  padding:8px;
+}
+
+@media (max-width:680px){
+  .online-character-status{
+    grid-template-columns:1fr auto 1fr;
+    gap:5px;
+  }
+  .online-character-status > strong{font-size:.47rem;}
+  .online-character-player b{font-size:.47rem;}
+  .online-character-player em{font-size:.35rem;padding:2px 4px;}
+  .online-character-status > small{font-size:.42rem;}
+  .character-select-overlay.online-lobby-mode .ai-stage::after{font-size:.31rem;}
+}
+.online-player-slot.ready{
+  border-color:rgba(76,255,193,.34);
+  background:linear-gradient(100deg,rgba(22,72,61,.38),rgba(12,18,42,.72));
+  box-shadow:inset 0 0 13px rgba(55,255,194,.045);
+}
+.online-player-slot.ready em{
+  border-color:rgba(78,255,197,.46);
+  background:rgba(47,255,190,.08);
+  color:#72ffd3;
+}

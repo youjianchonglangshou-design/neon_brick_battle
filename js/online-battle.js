@@ -50,6 +50,8 @@
   let manualDisconnect = false;
   let statusTimer = 0;
   let workerBaseUrl = resolveWorkerBaseUrl();
+  let characterLobbyEntered = false;
+  let lastPublishedLobbySignature = "";
 
   function normalizeWorkerBaseUrl(value) {
     const raw = String(value || "").trim().replace(/\/+$/, "");
@@ -203,6 +205,9 @@
   }
 
   function resetRoomUi() {
+    characterLobbyEntered = false;
+    lastPublishedLobbySignature = "";
+    window.NeonOnlineCharacterLobby?.exit?.();
     currentRoom = null;
     currentRoomState = null;
     if (hostLobby) hostLobby.hidden = true;
@@ -383,8 +388,85 @@
 
   function handleTerminalDisconnect(reason) {
     setConnectionMessage(reason, "error");
+    characterLobbyEntered = false;
+    lastPublishedLobbySignature = "";
+    window.NeonOnlineCharacterLobby?.exit?.();
     clearSession();
     window.setTimeout(() => resetRoomUi(), 1600);
+  }
+
+  function getCharacterLobbyAdapter() {
+    return window.NeonOnlineCharacterLobby || null;
+  }
+
+  function ownLobbyEntry(room) {
+    if (!currentSession || !room?.lobby) return null;
+    return room.lobby[currentSession.role] || null;
+  }
+
+  function publishLobbySelection(selection = null, ready = null, { force = false } = {}) {
+    if (!currentSession || !socket || socket.readyState !== WebSocket.OPEN) return false;
+    const adapter = getCharacterLobbyAdapter();
+    const resolvedSelection = selection || adapter?.getSelection?.() || null;
+    const adapterState = adapter?.getState?.() || {};
+    const resolvedReady = ready === null ? Boolean(adapterState.localReady) : Boolean(ready);
+    if (!resolvedSelection?.main || !resolvedSelection?.support) return false;
+    const payload = {
+      type: "lobby-update",
+      ready: resolvedReady,
+      selection: {
+        main: String(resolvedSelection.main),
+        support: String(resolvedSelection.support),
+      },
+    };
+    const signature = JSON.stringify(payload);
+    if (!force && signature === lastPublishedLobbySignature) return true;
+    try {
+      socket.send(signature);
+      lastPublishedLobbySignature = signature;
+      adapter?.setReady?.(resolvedReady);
+      return true;
+    } catch (_) {
+      setConnectionMessage("選角狀態傳送失敗，等待 WebSocket 重新連線。", "error");
+      return false;
+    }
+  }
+
+  function toggleReady() {
+    const adapter = getCharacterLobbyAdapter();
+    const state = adapter?.getState?.() || {};
+    if (!currentRoomState?.hostConnected || !currentRoomState?.guestConnected) {
+      setConnectionMessage("對手尚未連線，暫時不能準備。", "error");
+      return false;
+    }
+    if (state.localReady && state.remoteReady) return false;
+    const nextReady = !Boolean(state.localReady);
+    return publishLobbySelection(adapter?.getSelection?.(), nextReady, { force: true });
+  }
+
+  function syncCharacterLobby(room) {
+    if (!currentSession || !room) return;
+    const bothConnected = Boolean(room.hostConnected && room.guestConnected);
+    const adapter = getCharacterLobbyAdapter();
+    if (!adapter) return;
+
+    if (!bothConnected) {
+      if (characterLobbyEntered) adapter.applyRoomState?.(room);
+      return;
+    }
+
+    if (!characterLobbyEntered) {
+      characterLobbyEntered = true;
+      closeOnlineRoom();
+      adapter.enter?.({ role: currentSession.role, code: currentSession.code, room });
+    } else {
+      adapter.applyRoomState?.(room);
+    }
+
+    const ownEntry = ownLobbyEntry(room);
+    if (!ownEntry?.selection) {
+      window.setTimeout(() => publishLobbySelection(adapter.getSelection?.(), false, { force: true }), 0);
+    }
   }
 
   function handleSocketMessage(message) {
@@ -412,19 +494,22 @@
     else setCopyStatus(message, state === "valid" ? 2200 : 0);
   }
 
-  function updateSlot(role, { connected, reserved }) {
+  function updateSlot(role, { connected, reserved, ready }) {
     all(`[data-online-slot="${role}"]`).forEach((slot) => {
       slot.classList.toggle("connected", Boolean(connected));
       slot.classList.toggle("waiting", !connected);
       slot.classList.toggle("disconnected", !connected && Boolean(reserved));
+      slot.classList.toggle("ready", Boolean(connected && ready));
     });
 
     const isHost = role === "host";
+    const isSelf = currentSession?.role === role;
     let statusText;
     let badgeText;
     if (connected) {
-      statusText = isHost ? "房主已連線" : (currentSession?.role === "guest" ? "你已加入房間" : "對手已加入房間");
-      badgeText = isHost ? "HOST" : (currentSession?.role === "guest" ? "YOU" : "READY");
+      if (ready) statusText = isSelf ? "你已準備完成" : `${isHost ? "房主" : "對手"}已準備完成`;
+      else statusText = isSelf ? "你已連線，正在選角" : `${isHost ? "房主" : "對手"}已連線，正在選角`;
+      badgeText = ready ? "READY" : (isSelf ? "YOU" : "CONNECTED");
     } else if (reserved) {
       statusText = isHost ? "房主暫時斷線，等待重連" : "對手暫時斷線，保留席位";
       badgeText = "REJOIN";
@@ -441,15 +526,20 @@
     const hostConnected = Boolean(room?.hostConnected);
     const guestConnected = Boolean(room?.guestConnected);
     const guestReserved = Boolean(room?.guestReserved);
-    updateSlot("host", { connected: hostConnected, reserved: true });
-    updateSlot("guest", { connected: guestConnected, reserved: guestReserved });
+    const hostReady = Boolean(room?.lobby?.host?.ready);
+    const guestReady = Boolean(room?.lobby?.guest?.ready);
+    updateSlot("host", { connected: hostConnected, reserved: true, ready: hostReady });
+    updateSlot("guest", { connected: guestConnected, reserved: guestReserved, ready: guestReady });
 
     let waitingText = "正在同步 Cloudflare 房間狀態";
-    if (hostConnected && guestConnected) waitingText = "雙方已連線｜下一階段可同步選角與準備狀態";
+    if (hostConnected && guestConnected && hostReady && guestReady) waitingText = "雙方選角與準備狀態已同步";
+    else if (hostConnected && guestConnected) waitingText = "雙方已連線｜進入角色選擇與準備同步";
     else if (guestReserved && !guestConnected) waitingText = "對手席位已保留，等待 WebSocket 重新連線";
     else if (hostConnected) waitingText = "等待對手輸入房號與密碼";
     else if (currentSession) waitingText = "等待房主恢復連線";
     all("[data-online-waiting-text]").forEach((element) => { element.textContent = waitingText; });
+
+    syncCharacterLobby(room);
   }
 
   async function createRoom() {
@@ -471,6 +561,8 @@
         token: payload.hostToken,
         workerBaseUrl,
       };
+      characterLobbyEntered = false;
+      lastPublishedLobbySignature = "";
       saveSession(session);
       showHostLobby(room);
       updateAllSlots({ hostConnected: false, guestConnected: false, guestReserved: false });
@@ -515,6 +607,8 @@
         token: payload.guestToken,
         workerBaseUrl,
       };
+      characterLobbyEntered = false;
+      lastPublishedLobbySignature = "";
       saveSession(session);
       showGuestLobby({ code: payload.room.code });
       updateAllSlots({ hostConnected: false, guestConnected: false, guestReserved: true });
@@ -531,6 +625,9 @@
     const session = currentSession;
     if (!session) return;
     disconnectSocket({ manual: true });
+    characterLobbyEntered = false;
+    lastPublishedLobbySignature = "";
+    window.NeonOnlineCharacterLobby?.exit?.();
     try {
       if (closeHostRoom && session.role === "host") {
         await apiRequest(`/api/rooms/${encodeURIComponent(session.code)}`, {
@@ -689,6 +786,9 @@
   window.addEventListener("online", () => {
     if (currentSession && !socket) connectSocket(currentSession, { restored: true });
   });
+  window.addEventListener("neon-online-character-adapter-ready", () => {
+    if (currentRoomState) syncCharacterLobby(currentRoomState);
+  });
 
   window.NeonOnlineBattleUI = Object.freeze({
     open: openOnlineRoom,
@@ -698,6 +798,8 @@
     getRoom: () => currentRoom ? { ...currentRoom } : null,
     getSession: () => currentSession ? { ...currentSession, token: undefined } : null,
     getConnectionState: () => currentRoomState ? { ...currentRoomState } : null,
+    publishLobbySelection,
+    toggleReady,
     setWorkerUrl(value) {
       const normalized = normalizeWorkerBaseUrl(value);
       if (!normalized) throw new Error("Worker 網址格式不正確。");
