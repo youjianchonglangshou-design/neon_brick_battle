@@ -52,6 +52,10 @@
   let workerBaseUrl = resolveWorkerBaseUrl();
   let characterLobbyEntered = false;
   let lastPublishedLobbySignature = "";
+  let battleStartRequested = false;
+  let activeMatch = null;
+  let lastHeartbeatSentAt = 0;
+  let heartbeatTimer = 0;
 
   function normalizeWorkerBaseUrl(value) {
     const raw = String(value || "").trim().replace(/\/+$/, "");
@@ -207,6 +211,8 @@
   function resetRoomUi() {
     characterLobbyEntered = false;
     lastPublishedLobbySignature = "";
+    battleStartRequested = false;
+    activeMatch = null;
     window.NeonOnlineCharacterLobby?.exit?.();
     currentRoom = null;
     currentRoomState = null;
@@ -324,6 +330,8 @@
   function disconnectSocket({ manual = true } = {}) {
     manualDisconnect = manual;
     stopReconnectTimer();
+    if (heartbeatTimer) window.clearInterval(heartbeatTimer);
+    heartbeatTimer = 0;
     socketGeneration += 1;
     if (socket) {
       try { socket.close(1000, manual ? "Client leave" : "Reconnect"); } catch (_) {}
@@ -346,10 +354,21 @@
       reconnectAttempts = 0;
       setConnectionMessage("WebSocket 已連線，正在同步房間狀態。", "valid");
       try { ws.send(JSON.stringify({ type: "request-state" })); } catch (_) {}
+      if (heartbeatTimer) window.clearInterval(heartbeatTimer);
+      heartbeatTimer = window.setInterval(() => {
+        if (!socket || socket.readyState !== WebSocket.OPEN) return;
+        lastHeartbeatSentAt = Date.now();
+        try { socket.send("ping"); } catch (_) {}
+      }, 15000);
     });
 
     ws.addEventListener("message", (event) => {
       if (generation !== socketGeneration) return;
+      if (event.data === "pong") {
+        const latency = lastHeartbeatSentAt ? Math.max(0, Date.now() - lastHeartbeatSentAt) : 0;
+        window.dispatchEvent(new CustomEvent("neon-online-latency", { detail: { latency } }));
+        return;
+      }
       let message;
       try { message = JSON.parse(event.data); } catch (_) { return; }
       handleSocketMessage(message);
@@ -358,6 +377,7 @@
     ws.addEventListener("close", (event) => {
       if (generation !== socketGeneration) return;
       socket = null;
+      window.NeonOnlineGameBridge?.setPeerConnected?.(false);
       if (manualDisconnect || !currentSession) return;
       if ([4000, 4001, 4002, 4401, 4403, 4404].includes(event.code)) {
         const reason = event.reason || "房間已關閉或連線憑證失效。";
@@ -390,6 +410,8 @@
     setConnectionMessage(reason, "error");
     characterLobbyEntered = false;
     lastPublishedLobbySignature = "";
+    battleStartRequested = false;
+    activeMatch = null;
     window.NeonOnlineCharacterLobby?.exit?.();
     clearSession();
     window.setTimeout(() => resetRoomUi(), 1600);
@@ -397,6 +419,101 @@
 
   function getCharacterLobbyAdapter() {
     return window.NeonOnlineCharacterLobby || null;
+  }
+
+  function getGameAdapter() {
+    return window.NeonOnlineGameBridge || null;
+  }
+
+  function sendSocket(payload) {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    try {
+      socket.send(typeof payload === "string" ? payload : JSON.stringify(payload));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function resolvedMusicTrack() {
+    return window.AirHockeyMusic?.getResolvedSelectedTrackId?.()
+      || currentRoomState?.lobby?.host?.musicTrack
+      || "fire";
+  }
+
+  function requestBattleStart(room = currentRoomState) {
+    if (!currentSession || currentSession.role !== "host" || battleStartRequested) return false;
+    if (!room?.hostConnected || !room?.guestConnected) return false;
+    if (!room?.lobby?.host?.ready || !room?.lobby?.guest?.ready) return false;
+    battleStartRequested = sendSocket({
+      type: "start-battle",
+      musicTrack: resolvedMusicTrack(),
+    });
+    if (battleStartRequested) setConnectionMessage("雙方已準備，正在建立即時戰鬥場。", "valid");
+    return battleStartRequested;
+  }
+
+  function enterBattleFromPayload(payload = {}) {
+    const match = payload.match || payload.room?.match;
+    if (!currentSession || !match?.id) return false;
+    if (activeMatch?.id === match.id && getGameAdapter()?.isActive?.()) return true;
+    activeMatch = { ...match };
+    battleStartRequested = true;
+    closeOnlineRoom();
+    getGameAdapter()?.beginBattle?.({
+      role: currentSession.role,
+      match,
+      room: payload.room || currentRoomState || {},
+      delayMs: Math.max(0, Number(payload.delayMs) || 0),
+    });
+    return true;
+  }
+
+  function resumeBattleFromRoom(room) {
+    const match = room?.match;
+    if (!match || !["countdown", "playing"].includes(match.status)) return false;
+    const delayMs = match.status === "countdown"
+      ? Math.max(0, Number(match.startAt) - Number(room.serverNow || Date.now()))
+      : 0;
+    return enterBattleFromPayload({ match, room, delayMs });
+  }
+
+  function sendInput(input) {
+    if (!activeMatch?.id || currentSession?.role !== "guest") return false;
+    return sendSocket({ type: "battle-input", matchId: activeMatch.id, input });
+  }
+
+  function sendSnapshot(snapshot) {
+    if (!activeMatch?.id || currentSession?.role !== "host") return false;
+    return sendSocket({ type: "battle-state", matchId: activeMatch.id, snapshot });
+  }
+
+  function sendSkill(source = "main") {
+    if (!activeMatch?.id || currentSession?.role !== "guest") return false;
+    return sendSocket({
+      type: "battle-skill",
+      matchId: activeMatch.id,
+      source: source === "support" ? "support" : "main",
+    });
+  }
+
+  function sendBattleEvent(event) {
+    if (!activeMatch?.id || currentSession?.role !== "host") return false;
+    return sendSocket({ type: "battle-event", matchId: activeMatch.id, event });
+  }
+
+  function finishBattle(winnerRole) {
+    if (!activeMatch?.id || currentSession?.role !== "host") return false;
+    return sendSocket({
+      type: "battle-finished",
+      matchId: activeMatch.id,
+      winnerRole: winnerRole === "guest" ? "guest" : "host",
+    });
+  }
+
+  function returnToLobby() {
+    if (!currentSession) return false;
+    return sendSocket({ type: "return-lobby", matchId: activeMatch?.id || null });
   }
 
   function ownLobbyEntry(room) {
@@ -419,6 +536,7 @@
         support: String(resolvedSelection.support),
       },
     };
+    if (currentSession.role === "host") payload.musicTrack = resolvedMusicTrack();
     const signature = JSON.stringify(payload);
     if (!force && signature === lastPublishedLobbySignature) return true;
     try {
@@ -467,17 +585,68 @@
     if (!ownEntry?.selection) {
       window.setTimeout(() => publishLobbySelection(adapter.getSelection?.(), false, { force: true }), 0);
     }
+
+    if (resumeBattleFromRoom(room)) return;
+    if (room.lobby?.host?.ready && room.lobby?.guest?.ready && currentSession.role === "host") {
+      window.setTimeout(() => requestBattleStart(room), 80);
+    } else if (!room.lobby?.host?.ready || !room.lobby?.guest?.ready) {
+      battleStartRequested = false;
+    }
   }
 
   function handleSocketMessage(message) {
     if (!message || typeof message !== "object") return;
     if (message.type === "welcome") {
       if (message.room) updateAllSlots(message.room);
+      window.NeonOnlineGameBridge?.setPeerConnected?.(true);
       setConnectionMessage("Cloudflare 即時房間已連線。", "valid");
       return;
     }
     if (message.type === "room-state") {
       updateAllSlots(message.room);
+      window.NeonOnlineGameBridge?.setPeerConnected?.(Boolean(message.room?.hostConnected && message.room?.guestConnected));
+      resumeBattleFromRoom(message.room);
+      return;
+    }
+    if (message.type === "battle-start") {
+      if (message.room) updateAllSlots(message.room);
+      enterBattleFromPayload(message);
+      return;
+    }
+    if (message.type === "remote-input") {
+      if (message.matchId === activeMatch?.id) getGameAdapter()?.applyRemoteInput?.(message.input);
+      return;
+    }
+    if (message.type === "remote-skill") {
+      if (message.matchId === activeMatch?.id) getGameAdapter()?.applyRemoteSkill?.(message.source);
+      return;
+    }
+    if (message.type === "battle-state") {
+      if (message.matchId === activeMatch?.id) getGameAdapter()?.applySnapshot?.(message.snapshot);
+      return;
+    }
+    if (message.type === "battle-event") {
+      if (message.matchId === activeMatch?.id) getGameAdapter()?.applyBattleEvent?.(message.event);
+      return;
+    }
+    if (message.type === "battle-ended") {
+      activeMatch = message.match || activeMatch;
+      if (message.room) currentRoomState = message.room;
+      getGameAdapter()?.handleBattleEnded?.(message);
+      return;
+    }
+    if (message.type === "lobby-reset") {
+      activeMatch = null;
+      battleStartRequested = false;
+      characterLobbyEntered = true;
+      currentRoomState = message.room || currentRoomState;
+      getGameAdapter()?.returnToLobby?.(message.room || currentRoomState);
+      getCharacterLobbyAdapter()?.applyRoomState?.(message.room || currentRoomState || {});
+      return;
+    }
+    if (message.type === "heartbeat-ack") {
+      const latency = message.echo ? Math.max(0, Date.now() - Number(message.echo)) : 0;
+      window.dispatchEvent(new CustomEvent("neon-online-latency", { detail: { latency } }));
       return;
     }
     if (message.type === "room-closed") {
@@ -485,6 +654,7 @@
       return;
     }
     if (message.type === "error") {
+      battleStartRequested = false;
       setConnectionMessage(message.error || "房間發生錯誤。", "error");
     }
   }
@@ -523,6 +693,7 @@
 
   function updateAllSlots(room) {
     currentRoomState = room || null;
+    if (!room?.match && !getGameAdapter()?.isActive?.()) activeMatch = null;
     const hostConnected = Boolean(room?.hostConnected);
     const guestConnected = Boolean(room?.guestConnected);
     const guestReserved = Boolean(room?.guestReserved);
@@ -563,6 +734,8 @@
       };
       characterLobbyEntered = false;
       lastPublishedLobbySignature = "";
+      battleStartRequested = false;
+      activeMatch = null;
       saveSession(session);
       showHostLobby(room);
       updateAllSlots({ hostConnected: false, guestConnected: false, guestReserved: false });
@@ -609,6 +782,8 @@
       };
       characterLobbyEntered = false;
       lastPublishedLobbySignature = "";
+      battleStartRequested = false;
+      activeMatch = null;
       saveSession(session);
       showGuestLobby({ code: payload.room.code });
       updateAllSlots({ hostConnected: false, guestConnected: false, guestReserved: true });
@@ -627,6 +802,8 @@
     disconnectSocket({ manual: true });
     characterLobbyEntered = false;
     lastPublishedLobbySignature = "";
+    battleStartRequested = false;
+    activeMatch = null;
     window.NeonOnlineCharacterLobby?.exit?.();
     try {
       if (closeHostRoom && session.role === "host") {
@@ -789,6 +966,19 @@
   window.addEventListener("neon-online-character-adapter-ready", () => {
     if (currentRoomState) syncCharacterLobby(currentRoomState);
   });
+  window.addEventListener("neon-online-game-adapter-ready", () => {
+    if (currentRoomState) {
+      syncCharacterLobby(currentRoomState);
+      resumeBattleFromRoom(currentRoomState);
+    }
+  });
+  window.addEventListener("air-hockey-music-selection-change", (event) => {
+    if (currentSession?.role !== "host" || !currentRoomState || getGameAdapter()?.isActive?.()) return;
+    const adapter = getCharacterLobbyAdapter();
+    const state = adapter?.getState?.() || {};
+    if (state.localReady) adapter?.setReady?.(false);
+    window.setTimeout(() => publishLobbySelection(adapter?.getSelection?.(), false, { force: true }), 0);
+  });
 
   window.NeonOnlineBattleUI = Object.freeze({
     open: openOnlineRoom,
@@ -800,6 +990,13 @@
     getConnectionState: () => currentRoomState ? { ...currentRoomState } : null,
     publishLobbySelection,
     toggleReady,
+    sendInput,
+    sendSnapshot,
+    sendSkill,
+    sendBattleEvent,
+    finishBattle,
+    returnToLobby,
+    getMatch: () => activeMatch ? { ...activeMatch } : null,
     setWorkerUrl(value) {
       const normalized = normalizeWorkerBaseUrl(value);
       if (!normalized) throw new Error("Worker 網址格式不正確。");

@@ -633,6 +633,8 @@
   let menuPausedForPicker = false;
   let previewTrackId = null;
   let profileTrackId = "fire";
+  let onlineSelectionLocked = false;
+  let onlineSelectionLockMessage = "";
   const failedSources = new Set();
   let duckUntil = 0;
   let duckLevel = ULTIMATE_DUCK_VOLUME;
@@ -910,8 +912,34 @@
 
   function selectedTrack() {
     if (selectedTrackId === "default") return resolvedDefaultTrack();
-    if (selectedTrackId === "random") return randomTrack(null);
+    if (selectedTrackId === "random") {
+      const lockedRandom = TRACKS[profileTrackId] || randomTrack(null);
+      profileTrackId = lockedRandom.id;
+      return lockedRandom;
+    }
     return TRACKS[selectedTrackId] || resolvedDefaultTrack();
+  }
+
+  function getResolvedSelectedTrackId() {
+    return selectedTrack()?.id || resolvedDefaultTrack().id;
+  }
+
+  function dispatchSelectionChange(source = "local") {
+    window.dispatchEvent(new CustomEvent("air-hockey-music-selection-change", {
+      detail: {
+        source,
+        selectedTrackId,
+        resolvedTrackId: getResolvedSelectedTrackId(),
+      },
+    }));
+  }
+
+  function setOnlineSelectionLock(locked, message = "") {
+    onlineSelectionLocked = Boolean(locked);
+    onlineSelectionLockMessage = String(message || "");
+    if (onlineSelectionLocked && pickerOpen) closePicker();
+    renderSelectionUI();
+    return onlineSelectionLocked;
   }
 
   function enterCharacterSelect() {
@@ -1084,20 +1112,36 @@
   }
 
   function syncCharacterDefault(playerCharacterId) {
+    const before = getResolvedSelectedTrackId();
     if (TRACKS[playerCharacterId]) {
       currentPlayerCharacterId = playerCharacterId;
       if (selectedTrackId === "default" && !previewTrackId) profileTrackId = playerCharacterId;
     }
     renderSelectionUI();
+    if (selectedTrackId === "default" && before !== getResolvedSelectedTrackId()) {
+      dispatchSelectionChange("character-default");
+    }
   }
 
-  function selectTrack(trackId) {
+  function selectTrack(trackId, options = {}) {
+    const force = Boolean(options.force);
+    if (onlineSelectionLocked && !force) {
+      G?.showBanner?.(G.state, onlineSelectionLockMessage || "網路對戰歌曲由房主決定", 1100);
+      return false;
+    }
     if (trackId !== "default" && trackId !== "random" && !TRACKS[trackId]) return false;
     selectedTrackId = trackId;
     if (trackId === "default") profileTrackId = resolvedDefaultTrack().id;
+    else if (trackId === "random") profileTrackId = randomTrack(null)?.id || resolvedDefaultTrack().id;
     else if (TRACKS[trackId]) profileTrackId = trackId;
     renderSelectionUI();
+    if (!options.silent) dispatchSelectionChange(options.source || "local");
     return true;
+  }
+
+  function applyOnlineTrack(trackId) {
+    if (!TRACKS[trackId]) return false;
+    return selectTrack(trackId, { force: true, silent: true, source: "online" });
   }
 
   function selectedTitle() {
@@ -1199,7 +1243,12 @@
     if (DOM.mobileMusicSelectCurrent) DOM.mobileMusicSelectCurrent.textContent = title;
     [DOM.musicSelectButton, DOM.mobileMusicSelectButton].forEach((button) => {
       if (!button) return;
-      button.setAttribute("title", `目前戰鬥音樂：${title}`);
+      button.disabled = onlineSelectionLocked;
+      button.classList.toggle("online-music-locked", onlineSelectionLocked);
+      button.setAttribute("aria-disabled", onlineSelectionLocked ? "true" : "false");
+      button.setAttribute("title", onlineSelectionLocked
+        ? (onlineSelectionLockMessage || `房主已選擇：${title}`)
+        : `目前戰鬥音樂：${title}`);
     });
     DOM.musicTrackOptions?.forEach?.((button) => {
       const id = button.dataset.musicTrack;
@@ -1282,6 +1331,10 @@
   }
 
   function openPicker() {
+    if (onlineSelectionLocked) {
+      G?.showBanner?.(G.state, onlineSelectionLockMessage || "網路對戰歌曲由房主決定", 1100);
+      return;
+    }
     if (!DOM.musicPickerOverlay || pickerOpen) return;
     pickerOpen = true;
     pauseMenuForPicker();
@@ -1447,5 +1500,8 @@
     closePicker,
     isEnabled: () => enabled,
     getSelectedTrackId: () => selectedTrackId,
+    getResolvedSelectedTrackId,
+    setOnlineSelectionLock,
+    applyOnlineTrack,
   };
 })();

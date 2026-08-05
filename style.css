@@ -8886,3 +8886,81 @@ body.online-room-open{overflow:hidden!important;}
   background:rgba(47,255,190,.08);
   color:#72ffd3;
 }
+
+
+/* ===== v93.6｜網路即時戰鬥狀態與房主選曲鎖定 ===== */
+.online-battle-runtime-status{
+  position:absolute;
+  top:10px;
+  left:50%;
+  z-index:38;
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  max-width:calc(100% - 28px);
+  padding:7px 11px;
+  transform:translateX(-50%);
+  border:1px solid rgba(75,255,198,.43);
+  border-radius:999px;
+  background:linear-gradient(110deg,rgba(4,24,31,.91),rgba(15,21,55,.90));
+  color:#d9fff4;
+  box-shadow:0 0 18px rgba(37,255,196,.13),inset 0 0 14px rgba(72,255,211,.04);
+  font-size:.54rem;
+  font-weight:1000;
+  letter-spacing:.08em;
+  white-space:nowrap;
+  pointer-events:none;
+  backdrop-filter:blur(8px);
+}
+.online-battle-runtime-status[hidden]{display:none!important;}
+.online-battle-runtime-status i{
+  width:7px;
+  height:7px;
+  flex:0 0 auto;
+  border-radius:50%;
+  background:#4dffc8;
+  box-shadow:0 0 11px rgba(77,255,200,.9);
+  animation:onlineRuntimeDot 1s ease-in-out infinite alternate;
+}
+.online-battle-runtime-status[data-state="countdown"]{
+  border-color:rgba(129,116,255,.48);
+  color:#e8e2ff;
+}
+.online-battle-runtime-status[data-state="countdown"] i{
+  background:#9b8cff;
+  box-shadow:0 0 11px rgba(155,140,255,.9);
+}
+.online-battle-runtime-status[data-state="error"]{
+  border-color:rgba(255,86,130,.48);
+  color:#ffdbe7;
+}
+.online-battle-runtime-status[data-state="error"] i{
+  background:#ff5c89;
+  box-shadow:0 0 11px rgba(255,92,137,.9);
+}
+@keyframes onlineRuntimeDot{from{opacity:.5;transform:scale(.84)}to{opacity:1;transform:scale(1.14)}}
+
+.music-select-button.online-music-locked,
+.mobile-music-select-button.online-music-locked{
+  cursor:not-allowed!important;
+  opacity:.72;
+  border-color:rgba(78,255,199,.28)!important;
+  background:linear-gradient(105deg,rgba(17,63,62,.54),rgba(37,31,78,.68))!important;
+  box-shadow:inset 0 0 13px rgba(56,255,204,.035)!important;
+}
+.music-select-button.online-music-locked::after,
+.mobile-music-select-button.online-music-locked::after{
+  content:"HOST";
+  margin-left:5px;
+  padding:2px 5px;
+  border:1px solid rgba(91,255,211,.30);
+  border-radius:999px;
+  color:#78ffd8;
+  font-size:.34rem;
+  font-weight:1000;
+  letter-spacing:.08em;
+}
+
+@media (max-width:680px){
+  .online-battle-runtime-status{top:7px;padding:6px 9px;font-size:.46rem;}
+}

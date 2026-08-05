@@ -1181,6 +1181,10 @@
   const G = window.AirHockeyGame;
   with (G) {
   function openPauseOverlay() {
+    if (window.NeonOnlineGameBridge?.isActive?.()) {
+      G.showBanner?.(G.state, "網路對戰不能由單一玩家暫停", 1200);
+      return;
+    }
     state.pauseFrameDrawn = false;
     if (state.gameState === GAME_STATE.PLAYING) {
       setGameState(state, GAME_STATE.PAUSED);
@@ -1486,7 +1490,7 @@
     setTimeout(() => spawnShockwave(W / 2, centerY, "#ffffff", 1.2), 90);
   }
 
-  function updateParticles(dt) {
+  function updateParticles(dt, options = {}) {
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
 
@@ -1544,8 +1548,39 @@
       if (G.puckTrailOverrideTimer <= 0) G.puckTrailOverrideColor = null;
     }
 
-    updatePowerSystems(dt);
-    updateRageSystems?.(dt);
+    if (options.visualOnly) {
+      for (let i = powerBursts.length - 1; i >= 0; i--) {
+        const burst = powerBursts[i];
+        burst.life = Math.max(0, (Number(burst.life) || 0) - dt);
+        if (Number.isFinite(burst.r)) burst.r += 2.1 * dt;
+        if (burst.life <= 0) powerBursts.splice(i, 1);
+      }
+      for (let i = floatingTexts.length - 1; i >= 0; i--) {
+        const item = floatingTexts[i];
+        item.life = Math.max(0, (Number(item.life) || 0) - dt);
+        if (Number.isFinite(item.y)) item.y -= 0.55 * dt;
+        if (item.life <= 0) floatingTexts.splice(i, 1);
+      }
+      if (Array.isArray(G.rageBeams)) {
+        for (let i = G.rageBeams.length - 1; i >= 0; i--) {
+          const beam = G.rageBeams[i];
+          beam.life = Math.max(0, (Number(beam.life) || 0) - dt);
+          if (beam.life <= 0) G.rageBeams.splice(i, 1);
+        }
+      }
+      for (const pickup of pickups) {
+        if (Number.isFinite(pickup.x) && Number.isFinite(pickup.vx)) pickup.x += pickup.vx * dt;
+        if (Number.isFinite(pickup.y) && Number.isFinite(pickup.vy)) pickup.y += pickup.vy * dt;
+        if (Number.isFinite(pickup.phase)) pickup.phase += 0.08 * dt;
+      }
+      for (const clone of shadowClones) {
+        if (Number.isFinite(clone.x) && Number.isFinite(clone.vx)) clone.x += clone.vx * dt;
+        if (Number.isFinite(clone.y) && Number.isFinite(clone.vy)) clone.y += clone.vy * dt;
+      }
+    } else {
+      updatePowerSystems(dt);
+      updateRageSystems?.(dt);
+    }
 
     if (state.goalTimer > 0) state.goalTimer -= dt;
     state.flashAlpha *= 0.9;
@@ -3587,6 +3622,14 @@
     if (options.chain) showBanner(state, `ULTIMATE CHAIN ×2｜${character.name}`, 1000);
 
     syncRageButton();
+    if (window.NeonOnlineGameBridge?.isHostAuthority?.()) {
+      window.NeonOnlineBattleUI?.sendBattleEvent?.({
+        type: "ultimate-cast",
+        side,
+        source,
+        characterId: resolvedCharacterId,
+      });
+    }
     return true;
   }
 
@@ -3676,7 +3719,8 @@
         else meter.chainCount = 0;
       }
 
-      if (side === "ai" && meter.value >= RAGE_POINT_COST && !meter.casting && state.gameState === GAME_STATE.PLAYING && canUseCharacterUltimate?.("ai")) {
+      const onlineHumanAi = side === "ai" && window.NeonOnlineGameBridge?.isHostAuthority?.();
+      if (side === "ai" && !onlineHumanAi && meter.value >= RAGE_POINT_COST && !meter.casting && state.gameState === GAME_STATE.PLAYING && canUseCharacterUltimate?.("ai")) {
         const aiCharId = getCharacterId("ai");
         const battleCtx = getAiBattleContext?.() || {};
         const opportune = window.AirHockeyCharacterAI?.isOpportuneToRelease(aiCharId, {
@@ -4059,6 +4103,12 @@
   }
 
   function moveAI(dt) {
+    if (isOnlineHostAuthority()) {
+      moveOnlineRemotePaddle(dt);
+      return;
+    }
+    if (isOnlineGuestReplica()) return;
+
     ai.px = ai.x;
     ai.py = ai.y;
 
@@ -4655,8 +4705,587 @@
     remoteReady: false,
     hostConnected: false,
     guestConnected: false,
+    musicTrack: "fire",
     suppressPublish: false,
   };
+
+  const ONLINE_SNAPSHOT_INTERVAL_MS = 72;
+  const ONLINE_INPUT_INTERVAL_MS = 48;
+  const ONLINE_SNAPSHOT_STALE_MS = 1800;
+  const ONLINE_REMOTE_INPUT_STALE_MS = 1400;
+  const onlineBattleMode = {
+    active: false,
+    role: null,
+    matchId: null,
+    status: "idle",
+    musicTrack: "fire",
+    startDeadline: 0,
+    started: false,
+    localStartedAt: 0,
+    remoteInput: { x: W / 2, y: H * 0.78, active: false, seq: 0, receivedAt: 0 },
+    snapshotTarget: null,
+    lastSnapshotSeq: 0,
+    lastSnapshotAt: 0,
+    lastSnapshotSentAt: 0,
+    lastInputSentAt: 0,
+    inputSeq: 0,
+    snapshotSeq: 0,
+    finishSent: false,
+    pausedByNetwork: false,
+    peerConnected: true,
+    latencyMs: 0,
+  };
+
+  const onlineRuntimeStatus = document.getElementById("onlineBattleRuntimeStatus");
+  const onlineRuntimeStatusText = document.getElementById("onlineBattleRuntimeStatusText");
+  const playerScoreLabel = document.querySelector(".score-pill.player > span");
+  const aiScoreLabel = document.querySelector(".score-pill.ai > span");
+
+  function isOnlineBattleActive() {
+    return Boolean(onlineBattleMode.active);
+  }
+
+  function isOnlineHostAuthority() {
+    return Boolean(onlineBattleMode.active && onlineBattleMode.role === "host");
+  }
+
+  function isOnlineGuestReplica() {
+    return Boolean(onlineBattleMode.active && onlineBattleMode.role === "guest");
+  }
+
+  function oppositeSide(side) {
+    return side === "player" ? "ai" : side === "ai" ? "player" : side;
+  }
+
+  function oppositeRole(role) {
+    return role === "host" ? "guest" : "host";
+  }
+
+  function safeClone(value, fallback = null) {
+    try { return JSON.parse(JSON.stringify(value)); } catch (_) { return fallback; }
+  }
+
+  function setOnlineRuntimeStatus(message, stateName = "connected") {
+    if (!onlineRuntimeStatus) return;
+    onlineRuntimeStatus.hidden = !isOnlineBattleActive();
+    onlineRuntimeStatus.dataset.state = stateName;
+    if (onlineRuntimeStatusText) onlineRuntimeStatusText.textContent = String(message || "ONLINE");
+  }
+
+  function syncOnlineScoreLabels(active = isOnlineBattleActive()) {
+    if (playerScoreLabel) playerScoreLabel.textContent = active ? "你" : "玩家";
+    if (aiScoreLabel) aiScoreLabel.textContent = active ? "對手" : "AI";
+  }
+
+  function syncOnlineMusicPolicy() {
+    if (!isOnlineLobbyActive()) {
+      window.AirHockeyMusic?.setOnlineSelectionLock?.(false, "");
+      return;
+    }
+    const isGuest = onlineLobbyMode.role === "guest";
+    const locked = isGuest || onlineLobbyMode.localReady || isOnlineBattleActive();
+    const title = window.AirHockeyMusic?.TRACKS?.[onlineLobbyMode.musicTrack]?.title || "房主歌曲";
+    const message = isGuest
+      ? `房主選曲：${title}`
+      : (isOnlineBattleActive() ? `對戰歌曲：${title}` : "取消準備後才能更換歌曲");
+    window.AirHockeyMusic?.setOnlineSelectionLock?.(locked, message);
+  }
+
+  function normalizeOnlineTrack(trackId, fallback = "fire") {
+    return window.AirHockeyMusic?.TRACKS?.[trackId] ? trackId : fallback;
+  }
+
+  function applyOnlineMusicTrack(trackId) {
+    const normalized = normalizeOnlineTrack(trackId, getCharacterId?.("player") || "fire");
+    onlineLobbyMode.musicTrack = normalized;
+    onlineBattleMode.musicTrack = normalized;
+    window.AirHockeyMusic?.applyOnlineTrack?.(normalized);
+    syncOnlineMusicPolicy();
+    return normalized;
+  }
+
+  function onlineBrickState(brick) {
+    return {
+      row: brick.row,
+      col: brick.col,
+      alive: Boolean(brick.alive),
+      powerType: brick.powerType || null,
+      specialType: brick.specialType || null,
+      virusOwner: brick.virusOwner || null,
+      virusTimer: Number(brick.virusTimer) || 0,
+      goldRageOwner: brick.goldRageOwner || null,
+      goldEdge: Boolean(brick.goldEdge),
+      flash: Number(brick.flash) || 0,
+      restoreFlash: Number(brick.restoreFlash) || 0,
+    };
+  }
+
+  function onlineRageState(meter) {
+    return {
+      value: Number(meter?.value) || 0,
+      ready: Boolean(meter?.ready),
+      goalHitCooldown: Number(meter?.goalHitCooldown) || 0,
+      defenseSaveCooldown: Number(meter?.defenseSaveCooldown) || 0,
+      fireTimer: Number(meter?.fireTimer) || 0,
+      castTimer: Number(meter?.castTimer) || 0,
+      castResolveTimer: Number(meter?.castResolveTimer) || 0,
+      pulse: Number(meter?.pulse) || 0,
+      readyJoltTimer: Number(meter?.readyJoltTimer) || 0,
+      casting: Boolean(meter?.casting),
+      blastStarted: Boolean(meter?.blastStarted),
+      activeCast: meter?.activeCast ? { ...meter.activeCast } : null,
+      queuedCast: meter?.queuedCast ? { ...meter.queuedCast } : null,
+      queuedResolveTimer: Number(meter?.queuedResolveTimer) || 0,
+      chainCount: Number(meter?.chainCount) || 0,
+    };
+  }
+
+  function buildOnlineSnapshot() {
+    return {
+      version: 1,
+      seq: ++onlineBattleMode.snapshotSeq,
+      sentAt: Date.now(),
+      state: {
+        gameState: state.gameState,
+        scores: { ...state.scores },
+        rally: state.rally,
+        bestRally: state.bestRally,
+        goalText: state.goalText || "",
+        goalTimer: Number(state.goalTimer) || 0,
+        matchWinnerSide: state.matchWinnerSide || null,
+        hitStopTimer: Number(state.hitStopTimer) || 0,
+        screenShake: Number(state.screenShake) || 0,
+        flashAlpha: Number(state.flashAlpha) || 0,
+      },
+      player: { x: player.x, y: player.y, vx: player.vx, vy: player.vy },
+      ai: { x: ai.x, y: ai.y, vx: ai.vx, vy: ai.vy },
+      puck: { x: puck.x, y: puck.y, vx: puck.vx, vy: puck.vy },
+      bricks: {
+        top: topBricks.map(onlineBrickState),
+        bottom: bottomBricks.map(onlineBrickState),
+      },
+      effects: safeClone(effects, { player: createSideEffects(), ai: createSideEffects() }),
+      puckFx: safeClone(puckFx, {}),
+      rage: {
+        player: onlineRageState(G.rage?.player),
+        ai: onlineRageState(G.rage?.ai),
+      },
+      supportUsed: {
+        player: Boolean(window.AirHockeySupportSystem?.isUsed?.("player")),
+        ai: Boolean(window.AirHockeySupportSystem?.isUsed?.("ai")),
+      },
+      pickups: safeClone(pickups, []),
+      powerBursts: safeClone(powerBursts, []),
+      floatingTexts: safeClone(floatingTexts, []),
+      rageBeams: safeClone(G.rageBeams, []),
+      shadowClones: safeClone(shadowClones, []),
+      ultTelegraphs: safeClone(G.ultTelegraphs, []),
+      ultimateFreezeState: safeClone(G.ultimateFreezeState, null),
+    };
+  }
+
+  function mirrorOnlinePoint(item) {
+    if (!item || typeof item !== "object") return item;
+    const next = { ...item };
+    const xKeys = ["x", "x1", "x2", "originX", "targetX"];
+    const yKeys = ["y", "y1", "y2", "originY", "targetY", "baseY"];
+    for (const key of xKeys) if (Number.isFinite(next[key])) next[key] = W - next[key];
+    for (const key of yKeys) if (Number.isFinite(next[key])) next[key] = H - next[key];
+    for (const key of ["vx", "normalX"]) if (Number.isFinite(next[key])) next[key] *= -1;
+    for (const key of ["vy", "normalY", "dir"]) if (Number.isFinite(next[key])) next[key] *= -1;
+    if (next.side) next.side = oppositeSide(next.side);
+    if (next.owner) next.owner = oppositeSide(next.owner);
+    if (next.cloakOwner) next.cloakOwner = oppositeSide(next.cloakOwner);
+    if (next.lastHitSide) next.lastHitSide = oppositeSide(next.lastHitSide);
+    if (next.virusOwner) next.virusOwner = oppositeSide(next.virusOwner);
+    if (next.goldRageOwner) next.goldRageOwner = oppositeSide(next.goldRageOwner);
+    if (next.brickSide === "top") next.brickSide = "bottom";
+    else if (next.brickSide === "bottom") next.brickSide = "top";
+    return next;
+  }
+
+  function mirrorOnlineBrickList(list) {
+    return (Array.isArray(list) ? list : []).map((item) => ({
+      ...item,
+      col: Math.max(0, BRICK_COLS - 1 - (Number(item.col) || 0)),
+      virusOwner: oppositeSide(item.virusOwner),
+      goldRageOwner: oppositeSide(item.goldRageOwner),
+    }));
+  }
+
+  function translateOnlineGoalText(text) {
+    return String(text || "")
+      .replaceAll("玩家", "__HOST_PLAYER__")
+      .replaceAll("AI", "玩家")
+      .replaceAll("__HOST_PLAYER__", "對手");
+  }
+
+  function toGuestLocalSnapshot(snapshot) {
+    const source = snapshot || {};
+    return {
+      ...source,
+      state: {
+        ...(source.state || {}),
+        scores: {
+          player: Number(source.state?.scores?.ai) || 0,
+          ai: Number(source.state?.scores?.player) || 0,
+        },
+        matchWinnerSide: oppositeSide(source.state?.matchWinnerSide),
+        goalText: translateOnlineGoalText(source.state?.goalText),
+      },
+      player: mirrorOnlinePoint(source.ai),
+      ai: mirrorOnlinePoint(source.player),
+      puck: mirrorOnlinePoint(source.puck),
+      bricks: {
+        top: mirrorOnlineBrickList(source.bricks?.bottom),
+        bottom: mirrorOnlineBrickList(source.bricks?.top),
+      },
+      effects: {
+        player: safeClone(source.effects?.ai, createSideEffects()),
+        ai: safeClone(source.effects?.player, createSideEffects()),
+      },
+      puckFx: mirrorOnlinePoint(source.puckFx || {}),
+      rage: {
+        player: safeClone(source.rage?.ai, onlineRageState(null)),
+        ai: safeClone(source.rage?.player, onlineRageState(null)),
+      },
+      supportUsed: {
+        player: Boolean(source.supportUsed?.ai),
+        ai: Boolean(source.supportUsed?.player),
+      },
+      pickups: (source.pickups || []).map(mirrorOnlinePoint),
+      powerBursts: (source.powerBursts || []).map(mirrorOnlinePoint),
+      floatingTexts: (source.floatingTexts || []).map(mirrorOnlinePoint),
+      rageBeams: (source.rageBeams || []).map(mirrorOnlinePoint),
+      shadowClones: (source.shadowClones || []).map(mirrorOnlinePoint),
+      ultTelegraphs: (source.ultTelegraphs || []).map(mirrorOnlinePoint),
+      ultimateFreezeState: mirrorOnlinePoint(source.ultimateFreezeState || {}),
+    };
+  }
+
+  function replaceOnlineArray(target, values) {
+    if (!Array.isArray(target)) return;
+    target.length = 0;
+    if (Array.isArray(values)) target.push(...values.map((item) => ({ ...item })));
+  }
+
+  function applyOnlineBrickState(targetList, sourceList, playFx = false) {
+    const byKey = new Map((sourceList || []).map((item) => [`${item.row}:${item.col}`, item]));
+    let effectBudget = 3;
+    for (const brick of targetList) {
+      const source = byKey.get(`${brick.row}:${brick.col}`);
+      if (!source) continue;
+      const wasAlive = Boolean(brick.alive);
+      Object.assign(brick, source);
+      if (playFx && wasAlive && !brick.alive && effectBudget > 0) {
+        effectBudget -= 1;
+        const cx = brick.x + brick.w / 2;
+        const cy = brick.y + brick.h / 2;
+        spawnParticles?.(cx, cy, brick.color || "#ffffff", 12, 4.6);
+        spawnSparks?.(cx, cy, brick.color || "#ffffff", 16, 0.78, 0, brick.side === "top" ? 1 : -1);
+        brickBreakSound?.(0.9, brick.powerType ? "power" : "normal", audioPanAtX?.(cx) ?? 0);
+      }
+    }
+  }
+
+  function applyOnlineSnapshot(snapshot) {
+    if (!isOnlineGuestReplica() || !snapshot || snapshot.seq <= onlineBattleMode.lastSnapshotSeq) return false;
+    const local = toGuestLocalSnapshot(snapshot);
+    const first = !onlineBattleMode.snapshotTarget;
+    onlineBattleMode.lastSnapshotSeq = Number(local.seq) || onlineBattleMode.lastSnapshotSeq + 1;
+    onlineBattleMode.lastSnapshotAt = performance.now();
+    onlineBattleMode.snapshotTarget = {
+      player: { ...local.player },
+      ai: { ...local.ai },
+      puck: { ...local.puck },
+      receivedAt: performance.now(),
+    };
+
+    if (first) {
+      Object.assign(player, local.player || {});
+      Object.assign(ai, local.ai || {});
+      Object.assign(puck, local.puck || {});
+    }
+
+    const previousScores = { ...state.scores };
+    const nextState = local.state || {};
+    state.scores = { ...nextState.scores };
+    state.rally = Number(nextState.rally) || 0;
+    state.bestRally = Math.max(state.bestRally || 0, Number(nextState.bestRally) || 0);
+    state.goalText = nextState.goalText || "";
+    state.goalTimer = Number(nextState.goalTimer) || 0;
+    state.matchWinnerSide = nextState.matchWinnerSide || null;
+    state.hitStopTimer = Math.max(state.hitStopTimer || 0, Number(nextState.hitStopTimer) || 0);
+    state.screenShake = Math.max(state.screenShake || 0, Number(nextState.screenShake) || 0);
+    state.flashAlpha = Math.max(state.flashAlpha || 0, Number(nextState.flashAlpha) || 0);
+
+    const nextGameState = nextState.gameState || GAME_STATE.READY;
+    if (state.gameState !== nextGameState) {
+      setGameState(state, nextGameState);
+      if (nextGameState === GAME_STATE.GAME_OVER) window.AirHockeyMusic?.endMatch?.();
+    }
+
+    const playerScored = state.scores.player > previousScores.player;
+    const opponentScored = state.scores.ai > previousScores.ai;
+    if (playerScored || opponentScored) {
+      triggerGoalEffect?.(playerScored, nextGameState === GAME_STATE.GAME_OVER);
+      showBanner(state, playerScored ? "你取得 1 勝！" : "對手取得 1 勝！", 1250);
+    }
+
+    applyOnlineBrickState(topBricks, local.bricks?.top, !first);
+    applyOnlineBrickState(bottomBricks, local.bricks?.bottom, !first);
+    G.effects = safeClone(local.effects, { player: createSideEffects(), ai: createSideEffects() });
+    Object.assign(puckFx, local.puckFx || {});
+    Object.assign(G.rage.player, local.rage?.player || {});
+    Object.assign(G.rage.ai, local.rage?.ai || {});
+    if (window.AirHockeySupportSystem?.state) {
+      window.AirHockeySupportSystem.state.player.used = Boolean(local.supportUsed?.player);
+      window.AirHockeySupportSystem.state.ai.used = Boolean(local.supportUsed?.ai);
+    }
+    replaceOnlineArray(pickups, local.pickups);
+    replaceOnlineArray(powerBursts, local.powerBursts);
+    replaceOnlineArray(floatingTexts, local.floatingTexts);
+    replaceOnlineArray(G.rageBeams, local.rageBeams);
+    replaceOnlineArray(shadowClones, local.shadowClones);
+    replaceOnlineArray(G.ultTelegraphs, local.ultTelegraphs);
+    G.ultimateFreezeState = { ...(local.ultimateFreezeState || {}) };
+    syncRageButton?.();
+    updateUI(state, puck);
+    const latencySuffix = onlineBattleMode.latencyMs > 0 ? `｜${onlineBattleMode.latencyMs} ms` : "";
+    setOnlineRuntimeStatus(`PLAYER 2｜SYNC ${Math.round(1000 / ONLINE_SNAPSHOT_INTERVAL_MS)} Hz${latencySuffix}`, "connected");
+    return true;
+  }
+
+  function updateOnlineGuestInterpolation(dt) {
+    const target = onlineBattleMode.snapshotTarget;
+    if (!target) return;
+    const age = Math.max(0, performance.now() - target.receivedAt);
+    const frameLead = Math.min(4.5, age / 16.67);
+    const puckTargetX = (target.puck?.x || W / 2) + (target.puck?.vx || 0) * frameLead;
+    const puckTargetY = (target.puck?.y || centerY) + (target.puck?.vy || 0) * frameLead;
+    const remoteEase = Math.min(1, 0.34 * dt);
+    const puckEase = Math.min(1, 0.48 * dt);
+    const correctionEase = Math.min(0.28, 0.08 * dt);
+
+    if (target.ai) {
+      ai.x += (target.ai.x - ai.x) * remoteEase;
+      ai.y += (target.ai.y - ai.y) * remoteEase;
+      ai.vx = target.ai.vx || 0;
+      ai.vy = target.ai.vy || 0;
+    }
+    if (target.player) {
+      const distance = Math.hypot(target.player.x - player.x, target.player.y - player.y);
+      const ease = distance > 90 ? Math.min(0.62, 0.22 * dt) : correctionEase;
+      player.x += (target.player.x - player.x) * ease;
+      player.y += (target.player.y - player.y) * ease;
+    }
+    puck.x += (puckTargetX - puck.x) * puckEase;
+    puck.y += (puckTargetY - puck.y) * puckEase;
+    puck.vx = target.puck?.vx || 0;
+    puck.vy = target.puck?.vy || 0;
+    clampToTable(player, "bottom");
+    clampToTable(ai, "top");
+  }
+
+  function moveOnlineRemotePaddle(dt) {
+    ai.px = ai.x;
+    ai.py = ai.y;
+    const input = onlineBattleMode.remoteInput;
+    const stale = performance.now() - (input.receivedAt || 0) > ONLINE_REMOTE_INPUT_STALE_MS;
+    const guestX = stale ? (W - ai.x) : input.x;
+    const guestY = stale ? (H - ai.y) : input.y;
+    const targetX = W - guestX;
+    const targetY = H - guestY;
+    const dx = targetX - ai.x;
+    const dy = targetY - ai.y;
+    const distance = Math.hypot(dx, dy);
+    const maxStep = 25 * dt;
+    if (distance > 0.01) {
+      const step = Math.min(distance, maxStep);
+      ai.x += (dx / distance) * step;
+      ai.y += (dy / distance) * step;
+    }
+    clampToTable(ai, "top");
+    ai.vx = ai.x - ai.px;
+    ai.vy = ai.y - ai.py;
+    spawnPaddleGhost(ai);
+  }
+
+  function sendOnlineGuestInput(now) {
+    if (!isOnlineGuestReplica() || !onlineBattleMode.started) return;
+    if (now - onlineBattleMode.lastInputSentAt < ONLINE_INPUT_INTERVAL_MS) return;
+    onlineBattleMode.lastInputSentAt = now;
+    window.NeonOnlineBattleUI?.sendInput?.({
+      x: player.x,
+      y: player.y,
+      active: Boolean(pointer.active || window.AirHockeyMobileControls?.getAxis?.()?.active),
+      seq: ++onlineBattleMode.inputSeq,
+      sentAt: Date.now(),
+    });
+  }
+
+  function updateOnlineBattleNetwork(now) {
+    if (!isOnlineBattleActive()) return;
+    if (isOnlineHostAuthority()) {
+      if (onlineBattleMode.started && now - onlineBattleMode.lastSnapshotSentAt >= ONLINE_SNAPSHOT_INTERVAL_MS) {
+        onlineBattleMode.lastSnapshotSentAt = now;
+        window.NeonOnlineBattleUI?.sendSnapshot?.(buildOnlineSnapshot());
+      }
+      if (
+        onlineBattleMode.started &&
+        state.gameState === GAME_STATE.GAME_OVER &&
+        !onlineBattleMode.finishSent
+      ) {
+        onlineBattleMode.finishSent = true;
+        const winnerRole = state.matchWinnerSide === "ai" ? "guest" : "host";
+        window.NeonOnlineBattleUI?.finishBattle?.(winnerRole);
+      }
+    } else {
+      sendOnlineGuestInput(now);
+      if (onlineBattleMode.started && performance.now() - onlineBattleMode.lastSnapshotAt > ONLINE_SNAPSHOT_STALE_MS) {
+        setOnlineRuntimeStatus("同步中斷｜等待房主狀態", "error");
+      }
+    }
+  }
+
+  function startOnlineBattleSimulation() {
+    if (!isOnlineBattleActive() || onlineBattleMode.started) return;
+    onlineBattleMode.started = true;
+    onlineBattleMode.status = "playing";
+    onlineBattleMode.localStartedAt = performance.now();
+    state.last = performance.now();
+    setGameState(state, GAME_STATE.PLAYING);
+    showBanner(state, "ONLINE BATTLE！", 900);
+    setOnlineRuntimeStatus(`${onlineBattleMode.role === "host" ? "PLAYER 1｜HOST" : "PLAYER 2｜SYNC"}`, "connected");
+    if (isOnlineHostAuthority()) {
+      window.NeonOnlineBattleUI?.sendSnapshot?.(buildOnlineSnapshot());
+    }
+  }
+
+  function beginOnlineBattle(payload = {}) {
+    const role = payload.role === "guest" ? "guest" : "host";
+    const room = payload.room || {};
+    const match = payload.match || room.match || {};
+    onlineBattleMode.active = true;
+    onlineBattleMode.role = role;
+    onlineBattleMode.matchId = match.id || null;
+    onlineBattleMode.status = "countdown";
+    onlineBattleMode.musicTrack = applyOnlineMusicTrack(match.musicTrack || room.lobby?.host?.musicTrack || "fire");
+    onlineBattleMode.startDeadline = performance.now() + Math.max(0, Number(payload.delayMs) || 0);
+    onlineBattleMode.started = false;
+    onlineBattleMode.snapshotTarget = null;
+    onlineBattleMode.lastSnapshotSeq = 0;
+    onlineBattleMode.lastSnapshotAt = performance.now();
+    onlineBattleMode.lastSnapshotSentAt = 0;
+    onlineBattleMode.lastInputSentAt = 0;
+    onlineBattleMode.inputSeq = 0;
+    onlineBattleMode.snapshotSeq = 0;
+    onlineBattleMode.finishSent = false;
+    onlineBattleMode.pausedByNetwork = false;
+    onlineBattleMode.peerConnected = true;
+
+    if (room.lobby?.[role]?.selection) applyOnlineSelectionToSide("player", room.lobby[role].selection);
+    const remoteRole = oppositeRole(role);
+    if (room.lobby?.[remoteRole]?.selection) applyOnlineSelectionToSide("ai", room.lobby[remoteRole].selection);
+
+    state.characterLocked = true;
+    document.body.classList.remove("character-select-open", "online-character-lobby");
+    characterSelectOverlay?.classList.remove("show");
+    closePauseOverlay?.();
+    resetMatch();
+    syncOnlineScoreLabels(true);
+    syncOnlineMusicPolicy();
+    window.AirHockeyMusic?.startBattleMusic?.(onlineBattleMode.musicTrack);
+    setOnlineRuntimeStatus(`${role === "host" ? "PLAYER 1｜HOST" : "PLAYER 2｜SYNC"}｜準備進場`, "countdown");
+
+    const finishCountdown = () => {
+      const remaining = onlineBattleMode.startDeadline - performance.now();
+      if (remaining > 10) window.setTimeout(startOnlineBattleSimulation, remaining);
+      else startOnlineBattleSimulation();
+    };
+    playVsTransition(finishCountdown);
+  }
+
+  function setOnlinePeerConnected(connected) {
+    onlineBattleMode.peerConnected = Boolean(connected);
+    if (!isOnlineBattleActive() || !onlineBattleMode.started) return;
+    if (!connected && state.gameState === GAME_STATE.PLAYING) {
+      onlineBattleMode.pausedByNetwork = true;
+      setGameState(state, GAME_STATE.PAUSED);
+      showBanner(state, "對手斷線｜等待重連", 1600);
+      setOnlineRuntimeStatus("對手斷線｜房間保留", "error");
+    } else if (connected && onlineBattleMode.pausedByNetwork) {
+      onlineBattleMode.pausedByNetwork = false;
+      setGameState(state, GAME_STATE.PLAYING);
+      showBanner(state, "對手已重連", 900);
+      setOnlineRuntimeStatus("連線已恢復", "connected");
+    }
+  }
+
+  function handleOnlineRemoteInput(input = {}) {
+    if (!isOnlineHostAuthority()) return;
+    const seq = Number(input.seq) || 0;
+    if (seq && seq <= (onlineBattleMode.remoteInput.seq || 0)) return;
+    onlineBattleMode.remoteInput = {
+      x: clamp(Number(input.x) || W / 2, rail + paddleRadius, W - rail - paddleRadius),
+      y: clamp(Number(input.y) || H * 0.78, centerY + paddleRadius, BOTTOM_BRICK_Y - paddleRadius - 12),
+      active: Boolean(input.active),
+      seq,
+      receivedAt: performance.now(),
+    };
+  }
+
+  function handleOnlineRemoteSkill(source = "main") {
+    if (!isOnlineHostAuthority() || state.gameState !== GAME_STATE.PLAYING) return false;
+    return requestUltimateCast?.("ai", source === "support" ? "support" : "main");
+  }
+
+  function handleOnlineBattleEvent(event = {}) {
+    if (!isOnlineGuestReplica() || event.type !== "ultimate-cast") return;
+    const side = oppositeSide(event.side);
+    const source = event.source === "support" ? "support" : "main";
+    const characterId = event.characterId;
+    const meter = G.rage?.[side];
+    if (meter && meter.value < RAGE_POINT_COST) meter.value = RAGE_POINT_COST;
+    beginUltimateCast?.(side, { source, characterId }, { onlineReplica: true });
+  }
+
+  function handleOnlineBattleEnded(payload = {}) {
+    if (!isOnlineBattleActive()) return;
+    onlineBattleMode.status = "ended";
+    onlineBattleMode.finishSent = true;
+    const winnerRole = payload.match?.winnerRole;
+    const localWon = winnerRole === onlineBattleMode.role;
+    state.matchWinnerSide = localWon ? "player" : "ai";
+    setGameState(state, GAME_STATE.GAME_OVER);
+    window.AirHockeyMusic?.endMatch?.();
+    showBanner(state, localWon ? "你贏得網路 BO3！" : "對手贏得網路 BO3！", 2400);
+    if (gameOverPlayAgainButton) gameOverPlayAgainButton.textContent = "返回選角";
+    setOnlineRuntimeStatus(localWon ? "MATCH WIN" : "MATCH LOSS", localWon ? "connected" : "error");
+  }
+
+  function returnToOnlineLobby(room = null) {
+    onlineBattleMode.active = false;
+    onlineBattleMode.status = "idle";
+    onlineBattleMode.started = false;
+    onlineBattleMode.matchId = null;
+    onlineBattleMode.snapshotTarget = null;
+    onlineBattleMode.finishSent = false;
+    syncOnlineScoreLabels(false);
+    if (onlineRuntimeStatus) onlineRuntimeStatus.hidden = true;
+    if (gameOverPlayAgainButton) gameOverPlayAgainButton.textContent = "再戰一場";
+    resetMatch();
+    state.characterLocked = false;
+    document.body.classList.add("character-select-open");
+    characterSelectOverlay?.classList.add("show");
+    if (room) applyOnlineRoomState(room);
+    onlineLobbyMode.localReady = false;
+    onlineLobbyMode.remoteReady = false;
+    updateOnlineCharacterLobbyUI();
+    window.AirHockeyMusic?.enterCharacterSelect?.();
+    syncOnlineMusicPolicy();
+    window.NeonResponsiveLayout?.requestFit?.();
+  }
 
   function isOnlineLobbyActive() {
     return Boolean(onlineLobbyMode.active);
@@ -4733,6 +5362,7 @@
       [challengeModeButton, mobileChallengeModeButton].forEach((button) => {
         if (button) button.disabled = false;
       });
+      syncOnlineMusicPolicy();
       return;
     }
 
@@ -4767,7 +5397,7 @@
 
     let message = "等待雙方完成選角。";
     if (!onlineBothConnected()) message = "對手連線中斷；房間仍保留，等待重新連線。";
-    else if (onlineLobbyMode.localReady && onlineLobbyMode.remoteReady) message = "雙方準備完成｜本版已完成選角與準備同步，下一階段接入實際戰鬥同步。";
+    else if (onlineLobbyMode.localReady && onlineLobbyMode.remoteReady) message = "雙方準備完成｜房主正在啟動即時對戰。";
     else if (onlineLobbyMode.localReady) message = "你已準備｜等待對手完成選角。再次點擊可取消準備。";
     else if (onlineLobbyMode.remoteReady) message = "對手已準備｜完成你的選角後按下準備。";
     document.querySelectorAll("[data-online-character-message]").forEach((el) => { el.textContent = message; });
@@ -4778,6 +5408,8 @@
     [challengeModeButton, mobileChallengeModeButton].forEach((button) => {
       if (button) button.disabled = true;
     });
+
+    syncOnlineMusicPolicy();
 
     const startText = !onlineBothConnected()
       ? "等待對手"
@@ -4819,6 +5451,7 @@
     const remoteLobby = room.lobby?.[remoteKey] || {};
     onlineLobbyMode.localReady = Boolean(localLobby.ready);
     onlineLobbyMode.remoteReady = Boolean(remoteLobby.ready);
+    applyOnlineMusicTrack(room.lobby?.host?.musicTrack || localLobby.musicTrack || "fire");
 
     state.challengeMode = false;
     if (state.challenge?.active) clearChallengeRun({ preserveMode: false });
@@ -4848,6 +5481,8 @@
     const remoteLobby = room.lobby?.[remoteKey] || {};
     onlineLobbyMode.localReady = Boolean(localLobby.ready);
     onlineLobbyMode.remoteReady = Boolean(remoteLobby.ready);
+    applyOnlineMusicTrack(room.lobby?.host?.musicTrack || onlineLobbyMode.musicTrack || "fire");
+    setOnlinePeerConnected(Boolean(room.hostConnected && room.guestConnected));
     if (localLobby.selection) applyOnlineSelectionToSide("player", localLobby.selection);
     if (remoteLobby.selection) applyOnlineSelectionToSide("ai", remoteLobby.selection);
     syncCharacterSelectionUI();
@@ -4867,6 +5502,7 @@
     syncChallengeModeUI();
     syncCharacterSelectionUI();
     updateOnlineCharacterLobbyUI();
+    syncOnlineMusicPolicy();
     window.NeonResponsiveLayout?.requestFit?.();
   }
 
@@ -5843,6 +6479,10 @@
   }
 
   function startGame() {
+    if (isOnlineBattleActive()) {
+      if (!onlineBattleMode.started) showBanner(state, "等待網路對戰倒數", 900);
+      return;
+    }
     if (!state.characterLocked) {
       showCharacterSelection();
       return;
@@ -5928,7 +6568,13 @@
       state.hitStopTimer = Math.max(0, state.hitStopTimer - elapsed);
     }
 
-    if (state.gameState === GAME_STATE.PLAYING && !frozen) {
+    if (isOnlineGuestReplica()) {
+      if (onlineBattleMode.started) {
+        movePlayer(dt);
+        updateOnlineGuestInterpolation(dt);
+      }
+      updateParticles(dt, { visualOnly: true });
+    } else if (state.gameState === GAME_STATE.PLAYING && !frozen) {
       movePlayer(dt);
       moveAI(dt);
       updatePuck(dt);
@@ -5941,6 +6587,7 @@
       updateParticles(dt);
     }
 
+    updateOnlineBattleNetwork(now);
     updateComboState?.(elapsed);
     updateUI(state, puck);
     drawTable();
@@ -5961,6 +6608,14 @@
   }
 
   function handleStartClick() {
+    if (isOnlineBattleActive()) {
+      if (state.gameState === GAME_STATE.GAME_OVER || onlineBattleMode.status === "ended") {
+        window.NeonOnlineBattleUI?.returnToLobby?.();
+      } else {
+        showBanner(state, "網路對戰由房主同步，不能單機暫停", 1100);
+      }
+      return;
+    }
     if (state.gameState === GAME_STATE.GAME_OVER && state.challenge?.active && state.challenge?.outcome) {
       restartChallengeRun();
       closePauseOverlay?.();
@@ -5983,11 +6638,19 @@
   }
 
   function resetFromButton() {
+    if (isOnlineBattleActive()) {
+      showBanner(state, "網路對戰中不能單機重設", 1050);
+      return;
+    }
     ensureAudio();
     resetMatch();
   }
 
   function returnToCharacterSelection() {
+    if (isOnlineBattleActive()) {
+      showBanner(state, "對戰結束後才能返回選角", 1050);
+      return;
+    }
     ensureAudio();
     clearChallengeRun({ preserveMode: true });
     resetMatch();
@@ -6004,12 +6667,20 @@
   function tryReleasePlayerRage(evt) {
     evt?.preventDefault?.();
     ensureAudio();
+    if (isOnlineGuestReplica()) {
+      window.NeonOnlineBattleUI?.sendSkill?.("main");
+      return;
+    }
     requestUltimateCast?.("player", "main");
   }
 
   function tryReleasePlayerSupport(evt) {
     evt?.preventDefault?.();
     ensureAudio();
+    if (isOnlineGuestReplica()) {
+      window.NeonOnlineBattleUI?.sendSkill?.("support");
+      return;
+    }
     requestUltimateCast?.("player", "support");
   }
 
@@ -6051,7 +6722,7 @@
     pointer.x = pos.x;
     pointer.y = pos.y;
 
-    if (state.gameState === GAME_STATE.READY || state.gameState === GAME_STATE.PAUSED) startGame();
+    if (!isOnlineBattleActive() && (state.gameState === GAME_STATE.READY || state.gameState === GAME_STATE.PAUSED)) startGame();
   });
 
   inputSurface.addEventListener("pointermove", (evt) => {
@@ -6076,6 +6747,14 @@
     pointer.active = false;
   });
 
+  window.addEventListener("neon-online-latency", (event) => {
+    const latency = Math.max(0, Math.min(9999, Math.round(Number(event.detail?.latency) || 0)));
+    onlineBattleMode.latencyMs = latency;
+    if (!isOnlineBattleActive() || !onlineBattleMode.started) return;
+    const label = isOnlineHostAuthority() ? "PLAYER 1｜HOST" : `PLAYER 2｜SYNC ${Math.round(1000 / ONLINE_SNAPSHOT_INTERVAL_MS)} Hz`;
+    setOnlineRuntimeStatus(`${label}${latency ? `｜${latency} ms` : ""}`, latency > 420 ? "error" : "connected");
+  });
+
   window.NeonOnlineCharacterLobby = Object.freeze({
     enter: enterOnlineCharacterLobby,
     applyRoomState: applyOnlineRoomState,
@@ -6089,6 +6768,21 @@
     },
   });
   window.dispatchEvent(new CustomEvent("neon-online-character-adapter-ready"));
+  window.NeonOnlineGameBridge = Object.freeze({
+    beginBattle: beginOnlineBattle,
+    applySnapshot: applyOnlineSnapshot,
+    applyRemoteInput: handleOnlineRemoteInput,
+    applyRemoteSkill: handleOnlineRemoteSkill,
+    applyBattleEvent: handleOnlineBattleEvent,
+    handleBattleEnded: handleOnlineBattleEnded,
+    returnToLobby: returnToOnlineLobby,
+    setPeerConnected: setOnlinePeerConnected,
+    isActive: isOnlineBattleActive,
+    isHostAuthority: isOnlineHostAuthority,
+    isGuestReplica: isOnlineGuestReplica,
+    getState: () => ({ ...onlineBattleMode }),
+  });
+  window.dispatchEvent(new CustomEvent("neon-online-game-adapter-ready"));
 
   startButton?.addEventListener("click", handleStartClick);
   quickStartButton?.addEventListener("click", handleStartClick);
@@ -6117,6 +6811,7 @@
   // v81 測試快捷鍵：按 O 直接清空 AI（上方）磚牆。
   // 用於快速驗證 BO3、挑戰全員換人過場，以及最終全員制霸排版。
   function debugDestroyOpponentBricks() {
+    if (isOnlineBattleActive()) return;
     if (state.debugBrickClearPending) return;
     if (document.body.classList.contains("character-select-open")) return;
     if (state.gameState === GAME_STATE.GAME_OVER) return;

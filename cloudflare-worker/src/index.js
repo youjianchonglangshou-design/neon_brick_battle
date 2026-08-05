@@ -2,11 +2,15 @@ import { DurableObject } from "cloudflare:workers";
 
 const ROOM_CODE_PATTERN = /^NBR-[A-Z2-9]{6}$/;
 const PASSWORD_PATTERN = /^\d{4}$/;
+const CHARACTER_IDS = new Set(["fire", "swap", "matrix", "clone", "virus", "sniper"]);
+const TRACK_IDS = new Set(["fire", "swap", "matrix", "clone", "virus", "sniper"]);
 const DEFAULT_TTL_MINUTES = 180;
 const MAX_CREATE_ATTEMPTS = 10;
 const JOIN_WINDOW_MS = 60_000;
 const JOIN_BLOCK_MS = 30_000;
 const JOIN_MAX_FAILURES = 5;
+const START_DELAY_MS = 4200;
+const MAX_REALTIME_MESSAGE_BYTES = 64 * 1024;
 
 export default {
   async fetch(request, env) {
@@ -23,7 +27,13 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, service: "neon-brick-battle-online", now: Date.now() }, 200, cors);
+      return json({
+        ok: true,
+        service: "neon-brick-battle-online",
+        version: "93.6",
+        realtime: true,
+        now: Date.now(),
+      }, 200, cors);
     }
 
     if (request.method === "POST" && url.pathname === "/api/rooms") {
@@ -51,8 +61,7 @@ export default {
         return json({ error: "Expected WebSocket upgrade" }, 426, cors);
       }
       const id = env.GAME_ROOMS.idFromName(wsMatch[1]);
-      const stub = env.GAME_ROOMS.get(id);
-      return stub.fetch(request);
+      return env.GAME_ROOMS.get(id).fetch(request);
     }
 
     return json({ error: "Not found" }, 404, cors);
@@ -64,8 +73,7 @@ async function createRoom(env, cors) {
     const code = generateRoomCode();
     const password = generatePassword();
     const id = env.GAME_ROOMS.idFromName(code);
-    const stub = env.GAME_ROOMS.get(id);
-    const response = await stub.fetch("https://room.internal/internal/create", {
+    const response = await env.GAME_ROOMS.get(id).fetch("https://room.internal/internal/create", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code, password }),
@@ -80,8 +88,7 @@ async function proxyRoomJson(request, env, code, internalPath, cors) {
   if (!ROOM_CODE_PATTERN.test(code)) return json({ error: "房號格式錯誤。" }, 400, cors);
   const body = await request.text();
   const id = env.GAME_ROOMS.idFromName(code);
-  const stub = env.GAME_ROOMS.get(id);
-  const response = await stub.fetch(`https://room.internal${internalPath}`, {
+  const response = await env.GAME_ROOMS.get(id).fetch(`https://room.internal${internalPath}`, {
     method: request.method,
     headers: {
       "Content-Type": "application/json",
@@ -159,28 +166,47 @@ async function sha256(value) {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function sanitizeSelection(selection) {
+  if (!selection || typeof selection !== "object") return null;
+  const main = CHARACTER_IDS.has(selection.main) ? selection.main : null;
+  const support = CHARACTER_IDS.has(selection.support) && selection.support !== main ? selection.support : null;
+  return main && support ? { main, support } : null;
+}
+
+function sanitizeTrack(trackId) {
+  return TRACK_IDS.has(trackId) ? trackId : null;
+}
+
+function sanitizeInput(input) {
+  if (!input || typeof input !== "object") return null;
+  const x = Number(input.x);
+  const y = Number(input.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return {
+    x: Math.max(0, Math.min(900, x)),
+    y: Math.max(600, Math.min(1200, y)),
+    active: Boolean(input.active),
+    seq: Math.max(0, Math.floor(Number(input.seq) || 0)),
+    sentAt: Math.max(0, Math.floor(Number(input.sentAt) || 0)),
+  };
+}
+
 export class GameRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.ctx = ctx;
     this.env = env;
+    try {
+      this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    } catch (_) {}
   }
 
   async fetch(request) {
     const url = new URL(request.url);
-
-    if (url.pathname === "/internal/create" && request.method === "POST") {
-      return this.create(request);
-    }
-    if (url.pathname === "/internal/join" && request.method === "POST") {
-      return this.join(request);
-    }
-    if (url.pathname === "/internal/leave" && request.method === "POST") {
-      return this.leave(request);
-    }
-    if (url.pathname === "/internal/close" && request.method === "DELETE") {
-      return this.closeByHttp(request);
-    }
+    if (url.pathname === "/internal/create" && request.method === "POST") return this.create(request);
+    if (url.pathname === "/internal/join" && request.method === "POST") return this.join(request);
+    if (url.pathname === "/internal/leave" && request.method === "POST") return this.leave(request);
+    if (url.pathname === "/internal/close" && request.method === "DELETE") return this.closeByHttp(request);
     if (url.pathname.match(/^\/api\/rooms\/NBR-[A-Z2-9]{6}\/ws$/) && request.method === "GET") {
       return this.connectWebSocket(request);
     }
@@ -213,9 +239,10 @@ export class GameRoom extends DurableObject {
       lastActivityAt: now,
       expiresAt: this.nextExpiry(now),
       lobby: {
-        host: { ready: false, selection: null },
+        host: { ready: false, selection: null, musicTrack: "fire" },
         guest: { ready: false, selection: null },
       },
+      match: null,
     };
     await this.saveRoom(room);
     return json({
@@ -258,6 +285,7 @@ export class GameRoom extends DurableObject {
     room.guestTokenHash = await this.hashCredential(guestToken);
     room.status = "full";
     room.lobby.guest = { ready: false, selection: null };
+    room.match = null;
     this.touch(room);
     await this.saveRoom(room);
     await this.broadcastState(room);
@@ -280,6 +308,8 @@ export class GameRoom extends DurableObject {
     room.guestTokenHash = null;
     room.status = "waiting";
     room.lobby.guest = { ready: false, selection: null };
+    room.lobby.host.ready = false;
+    room.match = null;
     this.touch(room);
     await this.saveRoom(room);
     this.closeRoleSockets("guest", 4002, "Guest left room");
@@ -329,9 +359,21 @@ export class GameRoom extends DurableObject {
     const role = attachment.role;
     if (!role) return;
 
+    const size = typeof rawMessage === "string"
+      ? new TextEncoder().encode(rawMessage).byteLength
+      : rawMessage?.byteLength || 0;
+    if (size > MAX_REALTIME_MESSAGE_BYTES) {
+      this.sendError(webSocket, "即時同步封包過大。");
+      return;
+    }
+
     let message;
-    try { message = JSON.parse(typeof rawMessage === "string" ? rawMessage : new TextDecoder().decode(rawMessage)); }
-    catch (_) { return; }
+    try {
+      message = JSON.parse(typeof rawMessage === "string" ? rawMessage : new TextDecoder().decode(rawMessage));
+    } catch (_) {
+      return;
+    }
+
     const room = await this.getLiveRoom();
     if (!room) {
       webSocket.send(JSON.stringify({ type: "room-closed", reason: "房間已過期。" }));
@@ -343,30 +385,170 @@ export class GameRoom extends DurableObject {
       webSocket.send(JSON.stringify({ type: "room-state", room: this.publicState(room) }));
       return;
     }
+
     if (message.type === "heartbeat") {
-      webSocket.send(JSON.stringify({ type: "heartbeat-ack", now: Date.now() }));
+      webSocket.send(JSON.stringify({ type: "heartbeat-ack", now: Date.now(), echo: message.sentAt || 0 }));
       return;
     }
+
     if (message.type === "close-room" && role === "host") {
       await this.closeRoom("房主已關閉房間。");
       return;
     }
+
     if (message.type === "leave-room" && role === "guest") {
       room.guestTokenHash = null;
       room.status = "waiting";
       room.lobby.guest = { ready: false, selection: null };
+      room.lobby.host.ready = false;
+      room.match = null;
       this.touch(room);
       await this.saveRoom(room);
       webSocket.close(4002, "Guest left room");
       await this.broadcastState(room);
       return;
     }
+
     if (message.type === "lobby-update") {
-      const ready = Boolean(message.ready);
+      if (room.match && ["countdown", "playing"].includes(room.match.status)) {
+        this.sendError(webSocket, "對戰已開始，不能再修改選角或歌曲。");
+        return;
+      }
       const selection = sanitizeSelection(message.selection);
-      room.lobby[role] = { ready, selection };
+      if (!selection) {
+        this.sendError(webSocket, "選角資料不完整。");
+        return;
+      }
+      const next = {
+        ready: Boolean(message.ready),
+        selection,
+      };
+      if (role === "host") {
+        next.musicTrack = sanitizeTrack(message.musicTrack)
+          || sanitizeTrack(room.lobby.host.musicTrack)
+          || selection.main;
+      }
+      room.lobby[role] = next;
+      room.match = null;
       this.touch(room);
       await this.saveRoom(room);
+      await this.broadcastState(room);
+      return;
+    }
+
+    if (message.type === "start-battle") {
+      if (role !== "host") {
+        this.sendError(webSocket, "只有房主可以開始對戰。");
+        return;
+      }
+      const connections = this.roleConnections();
+      const ready = Boolean(room.lobby.host?.ready && room.lobby.guest?.ready);
+      const selectionsReady = Boolean(room.lobby.host?.selection && room.lobby.guest?.selection);
+      if (!connections.host || !connections.guest || !ready || !selectionsReady) {
+        this.sendError(webSocket, "雙方必須保持連線並完成選角與準備。");
+        return;
+      }
+      if (room.match && ["countdown", "playing"].includes(room.match.status)) {
+        webSocket.send(JSON.stringify({
+          type: "battle-start",
+          match: room.match,
+          delayMs: Math.max(0, room.match.startAt - Date.now()),
+          room: this.publicState(room),
+        }));
+        return;
+      }
+      const musicTrack = sanitizeTrack(message.musicTrack)
+        || sanitizeTrack(room.lobby.host.musicTrack)
+        || room.lobby.host.selection.main;
+      room.lobby.host.musicTrack = musicTrack;
+      room.match = {
+        id: randomToken(8),
+        status: "countdown",
+        startAt: Date.now() + START_DELAY_MS,
+        musicTrack,
+        createdAt: Date.now(),
+        winnerRole: null,
+      };
+      this.touch(room);
+      await this.saveRoom(room);
+      const payload = JSON.stringify({
+        type: "battle-start",
+        match: room.match,
+        delayMs: START_DELAY_MS,
+        room: this.publicState(room),
+      });
+      this.broadcastRaw(payload);
+      return;
+    }
+
+    if (message.type === "battle-input" && role === "guest") {
+      if (!this.matchAllowsRealtime(room, message.matchId)) return;
+      const input = sanitizeInput(message.input);
+      if (!input) return;
+      this.sendToRole("host", JSON.stringify({ type: "remote-input", matchId: room.match.id, input }));
+      return;
+    }
+
+    if (message.type === "battle-skill" && role === "guest") {
+      if (!this.matchAllowsRealtime(room, message.matchId)) return;
+      const source = message.source === "support" ? "support" : "main";
+      this.sendToRole("host", JSON.stringify({ type: "remote-skill", matchId: room.match.id, source }));
+      return;
+    }
+
+    if (message.type === "battle-state" && role === "host") {
+      if (!this.matchAllowsRealtime(room, message.matchId)) return;
+      if (!message.snapshot || typeof message.snapshot !== "object") return;
+      if (room.match.status === "countdown") {
+        room.match.status = "playing";
+        this.touch(room);
+        await this.saveRoom(room);
+      }
+      this.sendToRole("guest", JSON.stringify({
+        type: "battle-state",
+        matchId: room.match.id,
+        snapshot: message.snapshot,
+      }));
+      return;
+    }
+
+    if (message.type === "battle-event" && role === "host") {
+      if (!this.matchAllowsRealtime(room, message.matchId)) return;
+      this.sendToRole("guest", JSON.stringify({
+        type: "battle-event",
+        matchId: room.match.id,
+        event: message.event || null,
+      }));
+      return;
+    }
+
+    if (message.type === "battle-finished" && role === "host") {
+      if (!this.matchAllowsRealtime(room, message.matchId)) return;
+      const winnerRole = message.winnerRole === "guest" ? "guest" : "host";
+      room.match.status = "ended";
+      room.match.winnerRole = winnerRole;
+      room.match.endedAt = Date.now();
+      room.lobby.host.ready = false;
+      room.lobby.guest.ready = false;
+      this.touch(room);
+      await this.saveRoom(room);
+      this.broadcastRaw(JSON.stringify({
+        type: "battle-ended",
+        match: room.match,
+        room: this.publicState(room),
+      }));
+      await this.broadcastState(room);
+      return;
+    }
+
+    if (message.type === "return-lobby") {
+      room.match = null;
+      room.lobby.host.ready = false;
+      room.lobby.guest.ready = false;
+      this.touch(room);
+      await this.saveRoom(room);
+      const publicRoom = this.publicState(room);
+      this.broadcastRaw(JSON.stringify({ type: "lobby-reset", room: publicRoom }));
       await this.broadcastState(room);
     }
   }
@@ -388,6 +570,14 @@ export class GameRoom extends DurableObject {
       return;
     }
     await this.closeRoom("房間閒置時間過長，已自動關閉。");
+  }
+
+  matchAllowsRealtime(room, matchId) {
+    return Boolean(
+      room.match &&
+      room.match.id === matchId &&
+      ["countdown", "playing"].includes(room.match.status)
+    );
   }
 
   async getLiveRoom() {
@@ -447,15 +637,32 @@ export class GameRoom extends DurableObject {
       createdAt: room.createdAt,
       expiresAt: room.expiresAt,
       lobby: room.lobby,
+      match: room.match,
+      serverNow: Date.now(),
     };
   }
 
   async broadcastState(room) {
-    const payload = JSON.stringify({ type: "room-state", room: this.publicState(room) });
+    this.broadcastRaw(JSON.stringify({ type: "room-state", room: this.publicState(room) }));
+  }
+
+  broadcastRaw(payload) {
     for (const webSocket of this.ctx.getWebSockets()) {
       if (webSocket.readyState !== 1) continue;
       try { webSocket.send(payload); } catch (_) {}
     }
+  }
+
+  sendToRole(role, payload) {
+    for (const webSocket of this.ctx.getWebSockets()) {
+      if (webSocket.readyState !== 1) continue;
+      if (webSocket.deserializeAttachment()?.role !== role) continue;
+      try { webSocket.send(payload); } catch (_) {}
+    }
+  }
+
+  sendError(webSocket, error) {
+    try { webSocket.send(JSON.stringify({ type: "error", error })); } catch (_) {}
   }
 
   closeRoleSockets(role, code, reason) {
@@ -483,11 +690,4 @@ export class GameRoom extends DurableObject {
 
 async function safeJson(request) {
   try { return await request.json(); } catch (_) { return {}; }
-}
-
-function sanitizeSelection(selection) {
-  if (!selection || typeof selection !== "object") return null;
-  const main = typeof selection.main === "string" ? selection.main.slice(0, 40) : null;
-  const support = typeof selection.support === "string" ? selection.support.slice(0, 40) : null;
-  return { main, support };
 }

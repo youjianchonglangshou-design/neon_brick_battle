@@ -1,4 +1,4 @@
-# Neon Brick Battle Online Worker（v93.4）
+# Neon Brick Battle Online Worker（v93.6）
 
 這個 Worker 提供：
 
@@ -6,6 +6,10 @@
 - SQLite-backed Durable Object：一個房號對應一個房間
 - WebSocket Hibernation API
 - 房主／玩家 2 即時連線狀態
+- 房主專屬選曲；玩家 2 僅同步歌曲並保留本機靜音權限
+- 網路選角、準備、同步倒數與返回選角
+- Host-authoritative 即時戰鬥：玩家 2 操作輸入、房主物理裁判、狀態快照同步
+- 球、雙方擋板、磚牆、道具、怒氣、MAIN／SUP 技能與 BO3 勝負同步
 - 斷線重連、同席位新連線取代舊連線
 - 房主關房、玩家 2 離房
 - 密碼錯誤限制：每個來源 60 秒內 5 次，封鎖 30 秒
@@ -33,7 +37,7 @@
 
 正常會看到：
 
-`{"ok":true,"service":"neon-brick-battle-online",...}`
+`{"ok":true,"service":"neon-brick-battle-online","version":"93.6","realtime":true,...}`
 
 ## 選用安全設定
 

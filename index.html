@@ -6,7 +6,7 @@
   <!-- 部署 Cloudflare Worker 後，把 content 改成實際 workers.dev 網址。 -->
   <meta name="neon-online-worker" content="https://neon-brick-battle-online.youjianchonglangshou.workers.dev" />
   <title>Neon Brick Battle｜霓虹破陣</title>
-  <link rel="stylesheet" href="style.css?v=93-5-online-character-ready" />
+  <link rel="stylesheet" href="style.css?v=93-6-online-realtime" />
   <!-- v54: 提早預載六張角色大頭貼縮圖，讓網路環境下也能盡快完成解碼，
        降低玩家極早期就出大絕時「圖片還沒準備好」的機率。
        就算沒下載完，大絕 HUD 仍會安全退回球體 icon，不影響遊戲運作。 -->
@@ -54,6 +54,10 @@
       <section class="center-stage" aria-label="遊戲主體">
         <div class="rink-wrap">
           <div id="pixiStage" class="pixi-stage" aria-hidden="true"></div>
+          <div id="onlineBattleRuntimeStatus" class="online-battle-runtime-status" data-state="connected" aria-live="polite" hidden>
+            <i aria-hidden="true"></i>
+            <span id="onlineBattleRuntimeStatusText">ONLINE</span>
+          </div>
           <button id="rageButton" class="rage-button legacy-rage-button" type="button" aria-hidden="true" tabindex="-1" disabled>RAGE</button>
 
           <div id="mobileVirtualControls" class="mobile-virtual-controls" aria-label="手機虛擬控制器" aria-hidden="true" hidden>
@@ -725,18 +729,18 @@
   </section>
     <script defer src="js/character-content.js?v=50bundle"></script>
     <script defer src="js/character-story.js?v=86shared"></script>
-    <script defer src="js/character-select.js?v=93-5-online-character-ready"></script>
+    <script defer src="js/character-select.js?v=93-6-online-realtime"></script>
     <script defer src="js/character-ai-profiles.js?v=91supportai"></script>
     <script defer src="js/support-system.js?v=91supportdualrage-layout31"></script>
     <script defer src="js/character-portraits.js?v=52thumb"></script>
     <script defer src="js/character-avatar-renderer.js?v=52domimg"></script>
-    <script defer src="js/feedback.js?v=79sfxphase2"></script>
+    <script defer src="js/feedback.js?v=93-6-host-music"></script>
     <script defer src="js/music-selector.js?v=86shared"></script>
-    <script defer src="js/online-battle.js?v=93-5-online-character-ready"></script>
+    <script defer src="js/online-battle.js?v=93-6-online-realtime"></script>
     <script defer src="js/settings-ui.js?v=91supportdualrage"></script>
     <script defer src="js/battle-ultimate-hud.js?v=92battleonly1"></script>
     <script defer src="js/mobile-controls.js?v=91supportdualrage-layout31"></script>
-    <script defer src="js/main.js?v=93-5-online-character-ready"></script>
+    <script defer src="js/main.js?v=93-6-online-realtime"></script>
     <script defer src="js/renderer/render-profile-mobile.js?v=89"></script>
     <script defer src="js/renderer/render-profile-desktop.js?v=89"></script>
     <script defer src="js/renderer/effects-mobile.js?v=89"></script>
