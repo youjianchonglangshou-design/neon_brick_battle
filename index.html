@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Neon Brick Battle｜霓虹破陣</title>
+  <link rel="stylesheet" href="style.css?v=93-1-mobile-ult-portrait-gap" />
+  <!-- v54: 提早預載六張角色大頭貼縮圖，讓網路環境下也能盡快完成解碼，
+       降低玩家極早期就出大絕時「圖片還沒準備好」的機率。
+       就算沒下載完，大絕 HUD 仍會安全退回球體 icon，不影響遊戲運作。 -->
+  <link rel="preload" as="image" href="js/media/thumb/fire.jpg" />
+  <link rel="preload" as="image" href="js/media/thumb/swap.jpg" />
+  <link rel="preload" as="image" href="js/media/thumb/matrix.jpg" />
+  <link rel="preload" as="image" href="js/media/thumb/clone.jpg" />
+  <link rel="preload" as="image" href="js/media/thumb/virus.jpg" />
+  <link rel="preload" as="image" href="js/media/thumb/sniper.jpg" />
+  <link rel="preload" as="audio" href="js/media/sound/Tactical_Breach.mp3" type="audio/mpeg" />
+</head>
+
+<body class="character-select-open">
+  <button
+    id="overlayBackdrop"
+    class="overlay-backdrop"
+    type="button"
+    aria-label="關閉暫停選單"
+  ></button>
+
+  <main class="app-shell">
+    <section class="game-panel" aria-label="空氣曲棍球遊戲">
+      <header class="game-hud" aria-label="比分顯示">
+        <div class="score-pill player">
+          <span>玩家</span>
+          <strong id="playerScore">0</strong>
+        </div>
+
+        <div class="hud-title" aria-live="polite">
+          <div id="hudRuntimeMonitor" class="hud-runtime-monitor" aria-label="即時效能監控" aria-hidden="true" hidden>
+            <span class="hud-runtime-quality"><small>品質</small><b id="hudQualityReadout">自動・偵測中</b></span>
+            <span><small>裝置 DPR</small><b id="hudDeviceDprReadout">--</b></span>
+            <span><small>渲染 DPR</small><b id="hudRenderDprReadout">--</b></span>
+            <span><small>FPS</small><b id="hudFpsReadout">0</b></span>
+          </div>
+          <small id="challengeProgress" class="challenge-progress" hidden>挑戰全員 1 / 5</small>
+        </div>
+
+        <div class="score-pill ai">
+          <span>AI</span>
+          <strong id="aiScore">0</strong>
+        </div>
+      </header>
+
+      <section class="center-stage" aria-label="遊戲主體">
+        <div class="rink-wrap">
+          <div id="pixiStage" class="pixi-stage" aria-hidden="true"></div>
+          <button id="rageButton" class="rage-button legacy-rage-button" type="button" aria-hidden="true" tabindex="-1" disabled>RAGE</button>
+
+          <div id="mobileVirtualControls" class="mobile-virtual-controls" aria-label="手機虛擬控制器" aria-hidden="true" hidden>
+            <div id="virtualJoystickZone" class="virtual-joystick-zone" role="group" aria-label="虛擬方向搖桿">
+              <div id="virtualJoystickBase" class="virtual-joystick-base" aria-hidden="true">
+                <span class="virtual-joystick-cross horizontal"></span>
+                <span class="virtual-joystick-cross vertical"></span>
+                <span id="virtualJoystickKnob" class="virtual-joystick-knob"></span>
+              </div>
+              <small>MOVE</small>
+            </div>
+          </div>
+
+          <div id="ultimateCluster" class="ultimate-cluster" aria-label="大絕招控制" aria-hidden="true" hidden>
+            <div class="rage-points" aria-label="雙怒氣點">
+              <i id="ragePoint1" class="rage-point point-1"></i>
+              <i id="ragePoint2" class="rage-point point-2"></i>
+              <span id="ultimateRageValue" class="ultimate-rage-value">0 / 200</span>
+            </div>
+            <span class="ultimate-chain-bridge" aria-hidden="true"></span>
+            <button id="supportUltimateButton" class="ultimate-orb support-orb" type="button" disabled>
+              <span id="supportUltimatePortrait" class="support-ultimate-portrait" aria-hidden="true"></span>
+              <b>SUP</b><small id="supportUltimateState">SUP</small>
+            </button>
+            <button id="mainUltimateButton" class="ultimate-orb main-orb" type="button" disabled>
+              <b id="mainUltimateLabel">ULT</b><small id="mainUltimateState">0%</small>
+            </button>
+            <span id="ultimateChainLabel" class="ultimate-chain-label" aria-live="polite"></span>
+          </div>
+
+          <div id="ultimateFreezeHud" class="ultimate-freeze-hud" aria-hidden="true">
+            <div class="ultimate-freeze-backdrop"></div>
+            <div class="ultimate-freeze-band">
+              <div id="ultimateFreezeIcon" class="ultimate-freeze-icon"></div>
+              <div class="ultimate-freeze-copy">
+                <span id="ultimateFreezeCharacter" class="ultimate-freeze-character">量子換位</span>
+                <strong id="ultimateFreezeTitle" class="ultimate-freeze-title">FIELD REVERSAL</strong>
+                <span id="ultimateFreezeQuote" class="ultimate-freeze-quote">Switch.</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="characterSelectOverlay" class="character-select-overlay show" aria-live="polite">
+            <div id="desktopCharacterPanel" class="character-select-panel character-select-panel-duel">
+              <p class="character-eyebrow">Character Select</p>
+              <h2>選擇玩家與 AI 對手</h2>
+              <p class="character-subtitle duel-subtitle">先點前景或右下後景卡切換目前指定槽位；MAIN 與 SUP 以前景／後景的對角層次呈現，AI SUP 僅能重抽，不能手動選人。</p>
+
+              <div class="duel-summary-row duel-summary-depth-row">
+                <section id="playerDepthStage" class="depth-side-stage player-stage focus-main" data-pick-side="player">
+                  <button id="playerPickSlot" class="duel-side-card depth-layer-card depth-main-card active" type="button" data-pick-side="player" aria-label="玩家主戰角色">
+                    <div class="side-label depth-card-label">玩家 MAIN</div>
+                    <div class="current-character-frame" style="--char-main:#ff5a2f;--char-sub:#ffc94d;">
+                      <span id="playerCharacterOrb" class="large-character-orb"></span>
+                      <strong id="selectedPlayerPreview">熔岩光束</strong>
+                      <em id="playerCharacterRole">火力型</em>
+                    </div>
+                  </button>
+                  <button id="playerSupportPickSlot" class="duel-side-card support-pick-slot depth-layer-card depth-support-card player-support-slot" type="button" aria-label="指定玩家支援角色">
+                    <div class="side-label depth-card-label">玩家 SUP</div>
+                    <div class="current-character-frame support-character-frame">
+                      <span id="playerSupportOrb" class="large-character-orb support-large-orb"></span>
+                      <strong class="card-copy-spacer" aria-hidden="true"></strong>
+                      <em class="card-copy-spacer" aria-hidden="true"></em>
+                    </div>
+                  </button>
+                </section>
+
+                <div class="duel-summary-vs" aria-hidden="true">VS</div>
+
+                <section id="aiDepthStage" class="depth-side-stage ai-stage focus-main" data-pick-side="ai">
+                  <button id="aiPickSlot" class="duel-side-card depth-layer-card depth-main-card" type="button" data-pick-side="ai" aria-label="AI 對手主戰角色">
+                    <div class="side-label depth-card-label">AI MAIN</div>
+                    <div class="current-character-frame" style="--char-main:#9b5cff;--char-sub:#4b1d8f;">
+                      <span id="aiCharacterOrb" class="large-character-orb"></span>
+                      <strong id="selectedAiPreview">量子換位</strong>
+                      <em id="aiCharacterRole">逆轉型</em>
+                    </div>
+                  </button>
+                  <button id="aiSupportPickSlot" class="duel-side-card support-pick-slot depth-layer-card depth-support-card ai-support-slot" type="button" aria-label="AI 支援角色，自動選擇">
+                    <div class="side-label depth-card-label">AI SUP・AUTO</div>
+                    <div class="current-character-frame support-character-frame">
+                      <span id="aiSupportOrb" class="large-character-orb support-large-orb"></span>
+                      <strong class="card-copy-spacer" aria-hidden="true"></strong>
+                      <em class="card-copy-spacer" aria-hidden="true"></em>
+                    </div>
+                  </button>
+                </section>
+              </div>
+
+              <article id="desktopCharacterDetail" class="desktop-character-detail duel-desc-box">穩定破壞 4～6 顆磚，平均 5 顆。</article>
+
+              <section class="duel-roster-panel duel-roster-panel-all" aria-label="共用角色選擇列">
+                <button id="playerPrevCharacter" class="character-arrow duel-arrow" type="button" aria-label="上一個角色">◀</button>
+                <div class="duel-roster-core">
+                  <div class="duel-roster-heading">
+                    <div class="active-side-indicator"><span id="activeSideIndicator">目前指定：玩家</span></div>
+                    <button id="desktopRandomButton" class="desktop-random-button" type="button" aria-label="替目前指定槽位隨機選擇角色">? 隨機</button>
+                  </div>
+                  <div id="sharedCharacterStrip" class="duel-character-strip duel-character-strip-all" aria-live="polite"></div>
+                </div>
+                <button id="playerNextCharacter" class="character-arrow duel-arrow" type="button" aria-label="下一個角色">▶</button>
+              </section>
+
+              <div class="character-select-footer duel-footer">
+                <button id="challengeModeButton" class="challenge-mode-button" type="button" aria-pressed="false" aria-label="目前為對戰模式，點擊切換模式" title="點擊切換模式">
+                  <span class="mode-switch-row">
+                    <span class="mode-switch-badge">MODE</span>
+                    <strong class="mode-switch-name">對戰模式</strong>
+                    <span class="mode-switch-icon" aria-hidden="true">⇄</span>
+                  </span>
+                  <small class="mode-switch-hint">點擊切換｜單場 BO3</small>
+                </button>
+                <div class="character-footer-actions">
+                  <button id="musicSelectButton" class="music-select-button" type="button" aria-haspopup="dialog" aria-expanded="false">
+                    <span>歌曲選擇</span>
+                    <small id="musicSelectCurrent">Copper Skin</small>
+                  </button>
+                  <button id="characterStartButton" type="button">開始戰鬥</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="mobileCharacterPanel" class="mobile-character-select-panel" aria-hidden="true">
+              <div class="mobile-character-scroll-body">
+              <p class="character-eyebrow">Character Select</p>
+              <h2>選擇玩家與 AI 對手</h2>
+              <p class="mobile-character-subtitle">先點前景或右下後景卡切換目前指定槽位；MAIN 與 SUP 會以左上／右下對角卡片交換前後位置。</p>
+
+              <div class="mobile-duel-summary mobile-depth-summary">
+                <section id="mobilePlayerDepthStage" class="mobile-depth-stage player-stage focus-main">
+                  <button id="mobilePlayerPickButton" class="mobile-side-pick mobile-depth-card mobile-main-card active" type="button" data-pick-side="player" aria-label="指定玩家主戰角色">
+                    <span class="mobile-side-tag mobile-depth-label">玩家 MAIN</span>
+                    <span id="mobilePlayerOrb" class="mobile-preview-orb"></span>
+                    <strong id="mobilePlayerName" class="card-copy-spacer" aria-hidden="true">熔岩光束</strong>
+                    <small id="mobilePlayerRole" class="card-copy-spacer" aria-hidden="true">火力型</small>
+                  </button>
+                  <button id="mobilePlayerSupportPickButton" class="mobile-side-pick mobile-support-pick mobile-depth-card mobile-support-card" type="button" aria-label="指定玩家支援角色">
+                    <span class="mobile-side-tag mobile-depth-label">玩家 SUP</span>
+                    <span id="mobilePlayerSupportOrb" class="mobile-preview-orb"></span>
+                    <strong class="card-copy-spacer" aria-hidden="true"></strong>
+                    <small class="card-copy-spacer" aria-hidden="true"></small>
+                  </button>
+                </section>
+
+                <div class="mobile-vs-mark">VS</div>
+
+                <section id="mobileAiDepthStage" class="mobile-depth-stage ai-stage focus-main">
+                  <button id="mobileAiPickButton" class="mobile-side-pick mobile-depth-card mobile-main-card" type="button" data-pick-side="ai" aria-label="指定 AI 主戰角色">
+                    <span class="mobile-side-tag mobile-depth-label">AI MAIN</span>
+                    <span id="mobileAiOrb" class="mobile-preview-orb"></span>
+                    <strong id="mobileAiName" class="card-copy-spacer" aria-hidden="true">量子換位</strong>
+                    <small id="mobileAiRole" class="card-copy-spacer" aria-hidden="true">逆轉型</small>
+                  </button>
+                  <button id="mobileAiSupportPickButton" class="mobile-side-pick mobile-ai-support-card mobile-depth-card mobile-support-card" type="button" aria-label="AI 支援角色由系統自動選擇">
+                    <span class="mobile-side-tag mobile-depth-label">AI SUP・AUTO</span>
+                    <span id="mobileAiSupportOrb" class="mobile-preview-orb"></span>
+                    <strong class="card-copy-spacer" aria-hidden="true"></strong>
+                    <small class="card-copy-spacer" aria-hidden="true"></small>
+                  </button>
+                </section>
+              </div>
+
+              <article id="mobileCharacterDetail" class="mobile-character-detail"></article>
+
+              <div class="mobile-picker-toolbar">
+                <span id="mobileActiveSideLabel">目前調整：玩家 MAIN</span>
+                <button id="mobileRandomButton" type="button">? 隨機</button>
+              </div>
+
+              <div id="mobileCharacterGrid" class="mobile-character-grid" aria-label="手機版角色清單"></div>
+
+              <div class="mobile-character-footer">
+                <button id="mobileChallengeModeButton" class="challenge-mode-button mobile-challenge-mode-button" type="button" aria-pressed="false" aria-label="目前為對戰模式，點擊切換模式" title="點擊切換模式">
+                  <span class="mode-switch-row">
+                    <span class="mode-switch-badge">MODE</span>
+                    <strong class="mode-switch-name">對戰模式</strong>
+                    <span class="mode-switch-icon" aria-hidden="true">⇄</span>
+                  </span>
+                  <small class="mode-switch-hint">點擊切換｜單場 BO3</small>
+                </button>
+                <div class="mobile-character-footer-actions">
+                  <button id="mobileMusicSelectButton" class="music-select-button mobile-music-select-button" type="button" aria-haspopup="dialog" aria-expanded="false">
+                    <span>歌曲選擇</span>
+                    <small id="mobileMusicSelectCurrent">Copper Skin</small>
+                  </button>
+                  <button id="mobileCharacterStartButton" type="button">開始戰鬥</button>
+                </div>
+              </div>
+
+              </div>
+            </div>
+
+            <div id="musicPickerOverlay" class="music-picker-overlay" role="dialog" aria-modal="true" aria-labelledby="musicPickerTitle" aria-hidden="true">
+              <button id="musicPickerBackdrop" class="music-picker-backdrop" type="button" aria-label="關閉歌曲選單"></button>
+              <section class="music-picker-panel">
+                <header class="music-picker-header">
+                  <div>
+                    <p>Battle Soundtrack</p>
+                    <h3 id="musicPickerTitle">選擇戰鬥音樂</h3>
+                  </div>
+                  <button id="musicPickerCloseButton" class="music-picker-close" type="button" aria-label="關閉歌曲選單">×</button>
+                </header>
+                <p class="music-picker-hint">點擊歌曲可立即試聽；人物資料會跟著試聽曲目切換。關閉視窗後恢復 Tactical Breach。</p>
+
+                <section id="musicCharacterProfile" class="music-character-profile" aria-live="polite">
+                  <div class="music-character-overview">
+                    <figure class="music-character-portrait-frame">
+                      <img id="musicCharacterPortrait" src="js/media/vs/fire.jpg" alt="弗雷姆角色頭像">
+                      <figcaption>
+                        <strong id="musicCharacterName">弗雷姆｜熔岩光束</strong>
+                        <span id="musicCharacterTrack">Copper Skin</span>
+                      </figcaption>
+                    </figure>
+
+                    <div class="music-character-ability-panel">
+                      <div class="music-character-ability-heading">
+                        <div>
+                          <small>Combat Profile</small>
+                          <h4 id="musicCharacterAbilityTitle">角色能力值</h4>
+                        </div>
+                        <span id="musicCharacterRole" class="music-character-role">火力型</span>
+                      </div>
+                      <p id="musicCharacterPersonality" class="music-character-personality">性格：暴烈、直率、好勝</p>
+                      <div id="musicCharacterStats" class="music-character-stats"></div>
+                    </div>
+                  </div>
+
+                  <article class="music-character-story-card">
+                    <small>Character Story</small>
+                    <p id="musicCharacterStory"></p>
+                  </article>
+                </section>
+
+                <div class="music-track-list-heading">
+                  <span>曲目試聽</span>
+                  <small>選取後會成為本場戰鬥音樂</small>
+                </div>
+                <div id="musicTrackList" class="music-track-list" role="listbox" aria-label="戰鬥音樂歌單">
+                  <button type="button" class="music-track-option" data-music-track="fire" role="option"><span>Copper Skin</span><small>弗雷姆</small></button>
+                  <button type="button" class="music-track-option" data-music-track="swap" role="option"><span>Break the Grid</span><small>席夫特</small></button>
+                  <button type="button" class="music-track-option" data-music-track="matrix" role="option"><span>The Queen Remains</span><small>梅崔克斯</small></button>
+                  <button type="button" class="music-track-option" data-music-track="clone" role="option"><span>The Heart of the Rain</span><small>艾可</small></button>
+                  <button type="button" class="music-track-option" data-music-track="virus" role="option"><span>Fatal Surge</span><small>葛利奇</small></button>
+                  <button type="button" class="music-track-option" data-music-track="sniper" role="option"><span>Architect of Ruin</span><small>沃伊德</small></button>
+                  <button type="button" class="music-track-option default-track-option" data-music-track="default" role="option"><span>預設</span><small>跟隨玩家角色</small></button>
+                  <button type="button" class="music-track-option random-track-option" data-music-track="random" role="option"><span>隨機</span><small>每場隨機選曲</small></button>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <!-- v60: 選完角色按下「開始戰鬥」後，插播格鬥遊戲風格的 VS 對決過場。
+               玩家海報由下往上滑入、AI 海報由上往下滑入，中央碰撞出閃光與 VS 字樣，
+               結束後才真正呼叫 startGame()，圖片載入失敗會自動隱藏、不影響流程。 -->
+          <div id="vsTransitionOverlay" class="vs-transition-overlay" aria-hidden="true">
+            <div class="vs-transition-flash"></div>
+            <div class="vs-transition-rays"></div>
+            <div class="vs-transition-stage">
+              <div id="vsAiPanel" class="vs-fighter-panel vs-fighter-ai">
+                <div class="vs-fighter-frame">
+                  <img id="vsAiPortrait" class="vs-fighter-portrait" src="" alt="" />
+                  <div class="vs-fighter-glow"></div>
+                </div>
+                <div class="vs-fighter-tag">
+                  <span class="vs-fighter-side">AI</span>
+                  <strong id="vsAiCodename">量子換位</strong>
+                </div>
+              </div>
+
+              <div class="vs-clash-mark">
+                <span class="vs-clash-ring"></span>
+                <span class="vs-clash-text">VS</span>
+              </div>
+
+              <div id="vsPlayerPanel" class="vs-fighter-panel vs-fighter-player">
+                <div class="vs-fighter-frame">
+                  <img id="vsPlayerPortrait" class="vs-fighter-portrait" src="" alt="" />
+                  <div class="vs-fighter-glow"></div>
+                </div>
+                <div class="vs-fighter-tag">
+                  <span class="vs-fighter-side">玩家</span>
+                  <strong id="vsPlayerCodename">熔岩光束</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="challengeTransitionOverlay" class="challenge-transition-overlay" aria-hidden="true">
+            <div class="challenge-transition-rays"></div>
+            <div class="challenge-transition-card">
+              <p id="challengeTransitionEyebrow">CHALLENGER DEFEATED</p>
+              <h2 id="challengeTransitionTitle">下一位挑戰者</h2>
+              <div class="challenge-transition-portrait-frame">
+                <img id="challengeTransitionPortrait" src="" alt="下一位 AI 挑戰者" />
+              </div>
+              <strong id="challengeTransitionName">席夫特｜量子換位</strong>
+              <span id="challengeTransitionProgress">挑戰全員 2 / 5</span>
+            </div>
+          </div>
+
+          <div id="roundBanner" class="round-banner show">
+            擊潰對方霓虹磚牆
+          </div>
+
+          <!-- v58: BO3 結束後直接疊在場地正中央，不再被下方版面擠壓／蓋住。
+               用 opacity + pointer-events 切換顯示，z-index 蓋過球桌與大絕 HUD。 -->
+          <div id="gameOverCenterPanel" class="game-over-center-panel" aria-hidden="true">
+            <div id="gameOverCenterBadge" class="game-over-center-badge">WINNER</div>
+            <p id="gameOverCenterSub" class="game-over-center-sub">BO3 結束</p>
+            <figure id="challengeWinnerLife" class="challenge-winner-life" hidden>
+              <img id="challengeWinnerLifeImage" src="" alt="全員制霸角色生活照" />
+            </figure>
+            <div class="game-over-center-actions">
+              <button id="gameOverPlayAgainButton" type="button" class="game-over-primary-btn">再戰一場</button>
+              <button id="quickCharacterSelectButton" type="button" class="game-over-secondary-btn">返回選角</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="status" class="status-strip" aria-live="polite">
+          <span id="statusMessage" class="status-message">擊潰對方霓虹磚牆，先取得 2 勝者獲勝</span>
+        </div>
+      </section>
+
+      <footer class="game-dock" aria-label="快速操作">
+        <button id="quickStartButton" type="button">開始</button>
+        <button id="quickResetButton" type="button">重設</button>
+        <button id="characterSelectMenuButton" class="quick-character-select-button" type="button">選角</button>
+        <button id="nowPlayingTrack" class="now-playing-track" type="button" aria-live="polite" aria-hidden="true" aria-label="目前沒有播放戰鬥音樂">
+          <span class="now-playing-icon" aria-hidden="true">♫</span>
+          <strong id="nowPlayingTitle">Copper Skin</strong>
+        </button>
+        <button
+          id="pauseMenuButton"
+          class="pause-menu-button"
+          type="button"
+          aria-controls="pauseOverlay"
+          aria-expanded="false"
+         aria-label="開啟暫停選單"><span class="pause-menu-icon" aria-hidden="true"><span></span><span></span><span></span></span></button>
+      </footer>
+    </section>
+  </main>
+
+  <section
+    id="pauseOverlay"
+    class="pause-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="pauseTitle"
+    aria-hidden="true"
+  >
+    <div class="pause-panel">
+      <header class="pause-header">
+        <div>
+          <p class="eyebrow">Neon Arcade</p>
+          <h1 id="pauseTitle">霓虹破陣</h1>
+        </div>
+
+        <button id="overlayCloseButton" class="overlay-close" type="button" aria-label="關閉暫停選單">×</button>
+      </header>
+
+      <section class="pause-section pause-settings-section">
+        <div class="pause-section-heading pause-settings-heading">
+          <h2>遊戲設定</h2>
+          <div class="pause-runtime-tools">
+            <label id="runtimeMonitorControl" class="runtime-monitor-compact" aria-label="在手機畫面顯示品質、DPR 與 FPS" hidden>
+              <input id="runtimeMonitorToggle" type="checkbox" />
+              <span class="runtime-monitor-compact-glyph" aria-hidden="true">MON</span>
+              <span class="runtime-monitor-compact-copy">
+                <strong>效能監控</strong>
+                <small id="runtimeMonitorState" aria-hidden="true">HUD OFF</small>
+              </span>
+            </label>
+            <div class="runtime-mini" aria-label="自動渲染品質">
+              <span class="runtime-quality"><small>品質</small><b id="qualityReadout">自動・偵測中</b></span>
+              <span><small>裝置 DPR</small><b id="deviceDprReadout">--</b></span>
+              <span><small>渲染 DPR</small><b id="renderDprReadout">--</b></span>
+              <span><small>FPS</small><b id="fpsReadout">0</b></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-grid setting-action-grid">
+          <button id="fullscreenButton" class="system-setting-action" type="button" aria-pressed="false">
+            <span class="toggle-glyph" aria-hidden="true">⛶</span>
+            <span class="toggle-copy">
+              <strong>全螢幕</strong>
+              <small class="fullscreen-state" aria-hidden="true">OFF</small>
+            </span>
+          </button>
+
+          <label class="system-toggle">
+            <input id="soundToggle" type="checkbox" checked />
+            <span class="toggle-glyph" aria-hidden="true">SFX</span>
+            <span class="toggle-copy">
+              <strong>音效</strong>
+              <small class="toggle-state" aria-hidden="true"></small>
+            </span>
+          </label>
+
+          <label class="system-toggle">
+            <input id="hapticToggle" type="checkbox" checked />
+            <span class="toggle-glyph" aria-hidden="true">VIB</span>
+            <span class="toggle-copy">
+              <strong id="hapticLabel">震動</strong>
+              <small class="toggle-state" aria-hidden="true"></small>
+            </span>
+          </label>
+
+          <label id="virtualControlsControl" class="system-toggle virtual-controls-setting" aria-label="在手機遊戲畫面使用左側虛擬方向搖桿與右側大絕按鈕" hidden>
+            <input id="virtualControlsToggle" type="checkbox" />
+            <span class="toggle-glyph" aria-hidden="true">JOY</span>
+            <span class="toggle-copy">
+              <strong>虛擬搖桿</strong>
+              <small id="virtualControlsState" class="toggle-state" aria-hidden="true"></small>
+            </span>
+          </label>
+
+          <input id="targetScore" type="hidden" value="2" />
+        </div>
+
+        <div class="difficulty-block">
+          <div class="setting-label-row">
+            <span>難易度</span>
+            <small>調整 AI 的反應、移動與預判</small>
+          </div>
+          <div class="difficulty-group" aria-label="難度">
+            <button class="difficulty-btn" type="button" data-difficulty="easy">輕鬆</button>
+            <button class="difficulty-btn active" type="button" data-difficulty="normal">標準</button>
+            <button class="difficulty-btn" type="button" data-difficulty="hard">高手</button>
+          </div>
+        </div>
+
+        <label class="select-label legacy-difficulty">
+          <span>難度</span>
+          <select id="difficultySelect">
+            <option value="easy">輕鬆</option>
+            <option value="normal" selected>標準</option>
+            <option value="hard">高手</option>
+          </select>
+        </label>
+      </section>
+
+      <section class="pause-section guide-panel" aria-label="遊戲操作說明">
+        <div class="pause-section-heading guide-heading">
+          <div>
+            <p class="guide-eyebrow">HOW TO PLAY</p>
+            <h2>遊戲操作說明</h2>
+          </div>
+          <span class="guide-scroll-hint">向下捲動查看</span>
+        </div>
+
+        <div class="guide-goal-strip">
+          <strong>勝利條件</strong>
+          <span>擊潰對方全部霓虹磚牆取得 1 勝；BO3 先取得 2 勝者獲勝。</span>
+        </div>
+
+        <article class="guide-card">
+          <header>
+            <span class="guide-index">01</span>
+            <div><strong>怒氣如何累積</strong><small>角色倍率不同，以下為基礎值</small></div>
+          </header>
+          <ul class="rage-guide-list">
+            <li><b>擊破敵方磚塊</b><span>攻擊方 +7；受損方 +3.5</span></li>
+            <li><b>壓迫敵方門框</b><span>攻擊方 +5；防守方 +8</span></li>
+            <li><b>近門成功救球</b><span>完成有效防守 +8</span></li>
+            <li><b>角色特殊回饋</b><span>金磚被敵人擊破 +5、病毒裂解 +5、分身擊破敵磚 +8</span></li>
+          </ul>
+          <p class="guide-note">自己打壞自己的磚塊，或自己撞擊自己的門框，都不會累積怒氣。</p>
+        </article>
+
+        <article class="guide-card">
+          <header>
+            <span class="guide-index">02</span>
+            <div><strong>八種核心道具</strong><small>擊破發光道具磚後，用球拍接住掉落物才會啟動</small></div>
+          </header>
+          <div class="power-guide-grid">
+            <div><i>◇</i><span><b>防護罩</b><small>自動阻擋 4 次來球，也能抵銷部分大絕攻擊。</small></span></div>
+            <div><i>＋</i><span><b>修復 30%</b><small>隨機修復缺損磚牆，最多約為總磚量的 30%。</small></span></div>
+            <div><i>◎</i><span><b>我方變大</b><small>暫時放大球拍，提高防守範圍與碰球容錯。</small></span></div>
+            <div><i>◌</i><span><b>對手縮小</b><small>暫時把對手球拍縮至黃球半徑的四分之一。</small></span></div>
+            <div><i>⚡</i><span><b>黃球加速</b><small>接下來 4 次我方擊球會額外提高球速。</small></span></div>
+            <div><i>❄</i><span><b>來球緩速</b><small>黃球進入我方半場時逐步減速，增加反應時間。</small></span></div>
+            <div><i>✦</i><span><b>散彈衝擊</b><small>接下來 4 次擊破敵磚時，有機率連鎖摧毀附近磚塊。</small></span></div>
+            <div><i>✹</i><span><b>鋸齒旋轉</b><small>擊球時加入隨機偏轉與加速，讓球路更難預測。</small></span></div>
+          </div>
+        </article>
+
+        <article class="guide-card">
+          <header>
+            <span class="guide-index">03</span>
+            <div><strong>主戰／支援大絕</strong><small>怒氣上限 200，每 100 為 1 點</small></div>
+          </header>
+          <div class="ultimate-guide-grid">
+            <div>
+              <span class="device-tag">PC</span>
+              <strong>鍵盤施放</strong>
+              <p><kbd>Space</kbd> 主戰大絕、<kbd>B</kbd> 支援大絕；測試版按 <kbd>F</kbd> 每次怒氣 +45。</p>
+            </div>
+            <div>
+              <span class="device-tag">MOBILE</span>
+              <strong>觸控施放</strong>
+              <p>右下主大圓施放主戰大絕，左上支援小圓施放支援大絕；支援整場 BO3 僅一次。</p>
+            </div>
+          </div>
+        </article>
+      </section>
+    </div>
+  </section>
+    <script defer src="js/character-content.js?v=50bundle"></script>
+    <script defer src="js/character-story.js?v=86shared"></script>
+    <script defer src="js/character-select.js?v=86shared"></script>
+    <script defer src="js/character-ai-profiles.js?v=91supportai"></script>
+    <script defer src="js/support-system.js?v=91supportdualrage-layout31"></script>
+    <script defer src="js/character-portraits.js?v=52thumb"></script>
+    <script defer src="js/character-avatar-renderer.js?v=52domimg"></script>
+    <script defer src="js/feedback.js?v=79sfxphase2"></script>
+    <script defer src="js/music-selector.js?v=86shared"></script>
+    <script defer src="js/settings-ui.js?v=91supportdualrage"></script>
+    <script defer src="js/battle-ultimate-hud.js?v=92battleonly1"></script>
+    <script defer src="js/mobile-controls.js?v=91supportdualrage-layout31"></script>
+    <script defer src="js/main.js?v=92battleonly1"></script>
+    <script defer src="js/renderer/render-profile-mobile.js?v=89"></script>
+    <script defer src="js/renderer/render-profile-desktop.js?v=89"></script>
+    <script defer src="js/renderer/effects-mobile.js?v=89"></script>
+    <script defer src="js/renderer/effects-desktop.js?v=89"></script>
+    <script defer src="js/renderer/render-quality-manager.js?v=89"></script>
+    <script defer src="https://pixijs.download/v7.4.2/pixi.min.js"
+      onerror="this.onerror=null;var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/pixi.js@7.4.2/dist/pixi.min.js';s.onerror=function(){var u=document.createElement('script');u.src='https://unpkg.com/pixi.js@7.4.2/dist/pixi.min.js';document.head.appendChild(u)};document.head.appendChild(s)"></script>
+    <script defer src="js/renderer/renderer-pixi-core.js?v=89"></script>
+</body>
+</html>
