@@ -4103,11 +4103,15 @@
   }
 
   function moveAI(dt) {
-    if (isOnlineHostAuthority()) {
-      moveOnlineRemotePaddle(dt);
+    // v93.6.1: physics.js and the online runtime live in separate IIFEs.
+    // Calling the later local helpers directly caused a ReferenceError on the
+    // first animation frame, freezing the table at the ONLINE BATTLE banner.
+    const onlineBridge = window.NeonOnlineGameBridge;
+    if (onlineBridge?.isHostAuthority?.()) {
+      onlineBridge.moveRemotePaddle?.(dt);
       return;
     }
-    if (isOnlineGuestReplica()) return;
+    if (onlineBridge?.isGuestReplica?.()) return;
 
     ai.px = ai.x;
     ai.py = ai.y;
@@ -6780,6 +6784,7 @@
     isActive: isOnlineBattleActive,
     isHostAuthority: isOnlineHostAuthority,
     isGuestReplica: isOnlineGuestReplica,
+    moveRemotePaddle: moveOnlineRemotePaddle,
     getState: () => ({ ...onlineBattleMode }),
   });
   window.dispatchEvent(new CustomEvent("neon-online-game-adapter-ready"));
