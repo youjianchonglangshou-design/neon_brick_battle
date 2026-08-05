@@ -4628,6 +4628,7 @@
       puckFx.scatterGlowTimer = 0;
       puckFx.lastHitSide = null;
       resetPuck(isPlayer ? 1 : -1);
+      window.NeonOnlineGameBridge?.scheduleRoundRestart?.(side);
     }
 
     updateUI(state, puck);
@@ -4713,8 +4714,12 @@
     suppressPublish: false,
   };
 
-  const ONLINE_SNAPSHOT_INTERVAL_MS = 72;
-  const ONLINE_INPUT_INTERVAL_MS = 48;
+  // v93.6.2: ball/paddle motion and guest input are synchronized at ~30 Hz.
+  // The heavier brick-wall payload stays at ~15 Hz to reduce JSON overhead.
+  const ONLINE_SNAPSHOT_INTERVAL_MS = 33;
+  const ONLINE_BRICK_SNAPSHOT_INTERVAL_MS = 66;
+  const ONLINE_INPUT_INTERVAL_MS = 33;
+  const ONLINE_ROUND_RESTART_DELAY_MS = 1500;
   const ONLINE_SNAPSHOT_STALE_MS = 1800;
   const ONLINE_REMOTE_INPUT_STALE_MS = 1400;
   const onlineBattleMode = {
@@ -4731,9 +4736,12 @@
     lastSnapshotSeq: 0,
     lastSnapshotAt: 0,
     lastSnapshotSentAt: 0,
+    lastBrickSnapshotSentAt: 0,
     lastInputSentAt: 0,
     inputSeq: 0,
     snapshotSeq: 0,
+    roundRestartAt: 0,
+    roundWinnerSide: null,
     finishSent: false,
     pausedByNetwork: false,
     peerConnected: true,
@@ -4844,9 +4852,10 @@
     };
   }
 
-  function buildOnlineSnapshot() {
-    return {
-      version: 1,
+  function buildOnlineSnapshot({ includeBricks = true } = {}) {
+    const snapshot = {
+      version: 2,
+      kind: includeBricks ? "full" : "motion",
       seq: ++onlineBattleMode.snapshotSeq,
       sentAt: Date.now(),
       state: {
@@ -4864,10 +4873,6 @@
       player: { x: player.x, y: player.y, vx: player.vx, vy: player.vy },
       ai: { x: ai.x, y: ai.y, vx: ai.vx, vy: ai.vy },
       puck: { x: puck.x, y: puck.y, vx: puck.vx, vy: puck.vy },
-      bricks: {
-        top: topBricks.map(onlineBrickState),
-        bottom: bottomBricks.map(onlineBrickState),
-      },
       effects: safeClone(effects, { player: createSideEffects(), ai: createSideEffects() }),
       puckFx: safeClone(puckFx, {}),
       rage: {
@@ -4886,6 +4891,15 @@
       ultTelegraphs: safeClone(G.ultTelegraphs, []),
       ultimateFreezeState: safeClone(G.ultimateFreezeState, null),
     };
+
+    if (includeBricks) {
+      snapshot.bricks = {
+        top: topBricks.map(onlineBrickState),
+        bottom: bottomBricks.map(onlineBrickState),
+      };
+    }
+
+    return snapshot;
   }
 
   function mirrorOnlinePoint(item) {
@@ -5064,12 +5078,13 @@
     const target = onlineBattleMode.snapshotTarget;
     if (!target) return;
     const age = Math.max(0, performance.now() - target.receivedAt);
-    const frameLead = Math.min(4.5, age / 16.67);
+    // v93.6.2: shorter prediction and faster convergence match the 30 Hz stream.
+    const frameLead = Math.min(2.8, age / 16.67);
     const puckTargetX = (target.puck?.x || W / 2) + (target.puck?.vx || 0) * frameLead;
     const puckTargetY = (target.puck?.y || centerY) + (target.puck?.vy || 0) * frameLead;
-    const remoteEase = Math.min(1, 0.34 * dt);
-    const puckEase = Math.min(1, 0.48 * dt);
-    const correctionEase = Math.min(0.28, 0.08 * dt);
+    const remoteEase = Math.min(1, 0.46 * dt);
+    const puckEase = Math.min(1, 0.62 * dt);
+    const correctionEase = Math.min(0.36, 0.11 * dt);
 
     if (target.ai) {
       ai.x += (target.ai.x - ai.x) * remoteEase;
@@ -5128,12 +5143,48 @@
     });
   }
 
+  function scheduleOnlineRoundRestart(winnerSide = "player") {
+    if (!isOnlineHostAuthority() || !onlineBattleMode.started) return false;
+    onlineBattleMode.roundWinnerSide = winnerSide === "ai" ? "ai" : "player";
+    onlineBattleMode.roundRestartAt = performance.now() + ONLINE_ROUND_RESTART_DELAY_MS;
+    onlineBattleMode.status = "round-break";
+    onlineBattleMode.lastSnapshotSentAt = 0;
+    setOnlineRuntimeStatus("下一局準備中", "countdown");
+    return true;
+  }
+
   function updateOnlineBattleNetwork(now) {
     if (!isOnlineBattleActive()) return;
     if (isOnlineHostAuthority()) {
+      // Online mode blocks the local Start button. Resume a normal BO3 round
+      // from the host authority after the score transition instead of staying READY.
+      if (
+        onlineBattleMode.started &&
+        onlineBattleMode.roundRestartAt > 0 &&
+        state.gameState === GAME_STATE.READY
+      ) {
+        if (!onlineBattleMode.peerConnected) {
+          onlineBattleMode.roundRestartAt = now + 250;
+        } else if (now >= onlineBattleMode.roundRestartAt) {
+          onlineBattleMode.roundRestartAt = 0;
+          onlineBattleMode.roundWinnerSide = null;
+          onlineBattleMode.status = "playing";
+          state.goalText = "";
+          state.goalTimer = 0;
+          state.last = now;
+          setGameState(state, GAME_STATE.PLAYING);
+          showBanner(state, "下一局開始！", 700);
+          setOnlineRuntimeStatus(`PLAYER 1｜HOST${onlineBattleMode.latencyMs ? `｜${onlineBattleMode.latencyMs} ms` : ""}`, "connected");
+          onlineBattleMode.lastSnapshotSentAt = 0;
+          onlineBattleMode.lastBrickSnapshotSentAt = 0;
+        }
+      }
+
       if (onlineBattleMode.started && now - onlineBattleMode.lastSnapshotSentAt >= ONLINE_SNAPSHOT_INTERVAL_MS) {
+        const includeBricks = now - onlineBattleMode.lastBrickSnapshotSentAt >= ONLINE_BRICK_SNAPSHOT_INTERVAL_MS;
         onlineBattleMode.lastSnapshotSentAt = now;
-        window.NeonOnlineBattleUI?.sendSnapshot?.(buildOnlineSnapshot());
+        if (includeBricks) onlineBattleMode.lastBrickSnapshotSentAt = now;
+        window.NeonOnlineBattleUI?.sendSnapshot?.(buildOnlineSnapshot({ includeBricks }));
       }
       if (
         onlineBattleMode.started &&
@@ -5181,9 +5232,12 @@
     onlineBattleMode.lastSnapshotSeq = 0;
     onlineBattleMode.lastSnapshotAt = performance.now();
     onlineBattleMode.lastSnapshotSentAt = 0;
+    onlineBattleMode.lastBrickSnapshotSentAt = 0;
     onlineBattleMode.lastInputSentAt = 0;
     onlineBattleMode.inputSeq = 0;
     onlineBattleMode.snapshotSeq = 0;
+    onlineBattleMode.roundRestartAt = 0;
+    onlineBattleMode.roundWinnerSide = null;
     onlineBattleMode.finishSent = false;
     onlineBattleMode.pausedByNetwork = false;
     onlineBattleMode.peerConnected = true;
@@ -5257,6 +5311,8 @@
   function handleOnlineBattleEnded(payload = {}) {
     if (!isOnlineBattleActive()) return;
     onlineBattleMode.status = "ended";
+    onlineBattleMode.roundRestartAt = 0;
+    onlineBattleMode.roundWinnerSide = null;
     onlineBattleMode.finishSent = true;
     const winnerRole = payload.match?.winnerRole;
     const localWon = winnerRole === onlineBattleMode.role;
@@ -5274,6 +5330,8 @@
     onlineBattleMode.started = false;
     onlineBattleMode.matchId = null;
     onlineBattleMode.snapshotTarget = null;
+    onlineBattleMode.roundRestartAt = 0;
+    onlineBattleMode.roundWinnerSide = null;
     onlineBattleMode.finishSent = false;
     syncOnlineScoreLabels(false);
     if (onlineRuntimeStatus) onlineRuntimeStatus.hidden = true;
@@ -6785,6 +6843,7 @@
     isHostAuthority: isOnlineHostAuthority,
     isGuestReplica: isOnlineGuestReplica,
     moveRemotePaddle: moveOnlineRemotePaddle,
+    scheduleRoundRestart: scheduleOnlineRoundRestart,
     getState: () => ({ ...onlineBattleMode }),
   });
   window.dispatchEvent(new CustomEvent("neon-online-game-adapter-ready"));
