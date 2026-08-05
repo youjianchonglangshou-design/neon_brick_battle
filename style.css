@@ -8034,3 +8034,83 @@ body.character-select-open.pause-open .character-select-overlay{
     flex-basis:60px;
   }
 }
+
+/* ================================================================
+   v93.2 — Browser-100% desktop auto-fit
+   The game uses the browser's actual visible viewport. The desktop
+   character selector keeps its original composition and is scaled as
+   one unit only when the available height is insufficient.
+   ================================================================ */
+:root{
+  --neon-viewport-width:100vw;
+  --neon-viewport-height:100dvh;
+  --neon-viewport-left:0px;
+  --neon-viewport-top:0px;
+}
+
+/* Replace the older svh-only calculation with live visualViewport values. */
+.app-shell{
+  height:var(--neon-viewport-height,100dvh)!important;
+}
+
+@media (min-width:761px){
+  .app-shell{
+    width:min(
+      760px,
+      100%,
+      calc((var(--neon-viewport-height,100dvh) - 150px) * .75 + 30px)
+    )!important;
+    max-width:min(
+      760px,
+      calc((var(--neon-viewport-height,100dvh) - 150px) * .75 + 30px)
+    )!important;
+  }
+}
+
+/* The desktop selector is no longer confined to the narrow 3:4 rink. */
+@media (min-width:681px){
+  body > .character-select-overlay.desktop-select-mode,
+  body.character-select-open > .character-select-overlay.desktop-select-mode{
+    position:fixed!important;
+    top:var(--neon-viewport-top,0px)!important;
+    right:auto!important;
+    bottom:auto!important;
+    left:var(--neon-viewport-left,0px)!important;
+    width:var(--neon-viewport-width,100vw)!important;
+    height:var(--neon-viewport-height,100dvh)!important;
+    min-width:0!important;
+    min-height:0!important;
+    padding:9px 12px!important;
+    display:flex!important;
+    align-items:center!important;
+    justify-content:center!important;
+    overflow:hidden!important;
+    z-index:1000!important;
+  }
+
+  body > .character-select-overlay.desktop-select-mode .character-select-panel-duel{
+    /* 620px is the intended portrait-desktop composition width. */
+    width:620px!important;
+    min-width:620px!important;
+    max-width:620px!important;
+    height:auto!important;
+    min-height:0!important;
+    max-height:none!important;
+    margin:0!important;
+    overflow:visible!important;
+    justify-content:flex-start!important;
+    transform:scale(var(--desktop-selector-scale,1))!important;
+    transform-origin:center center!important;
+    will-change:transform;
+  }
+}
+
+/* Narrow desktop windows still use the same design, with width included in
+   the JavaScript fit calculation. No browser zoom is required. */
+@media (min-width:681px) and (max-width:760px){
+  body > .character-select-overlay.desktop-select-mode .character-select-panel-duel{
+    width:600px!important;
+    min-width:600px!important;
+    max-width:600px!important;
+  }
+}
