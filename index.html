@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Neon Brick Battle｜霓虹破陣</title>
-  <link rel="stylesheet" href="style.css?v=93-2-desktop-viewport-autofit" />
+  <link rel="stylesheet" href="style.css?v=93-3-online-room-ui" />
   <!-- v54: 提早預載六張角色大頭貼縮圖，讓網路環境下也能盡快完成解碼，
        降低玩家極早期就出大絕時「圖片還沒準備好」的機率。
        就算沒下載完，大絕 HUD 仍會安全退回球體 icon，不影響遊戲運作。 -->
@@ -165,6 +165,13 @@
                   </span>
                   <small class="mode-switch-hint">點擊切換｜單場 BO3</small>
                 </button>
+                <button id="onlineBattleButton" class="online-battle-button" type="button" aria-haspopup="dialog" aria-expanded="false">
+                  <span class="online-battle-row">
+                    <span class="online-battle-signal" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <strong>網路對戰</strong>
+                  </span>
+                  <small>建立／加入房間</small>
+                </button>
                 <div class="character-footer-actions">
                   <button id="musicSelectButton" class="music-select-button" type="button" aria-haspopup="dialog" aria-expanded="false">
                     <span>歌曲選擇</span>
@@ -233,6 +240,13 @@
                   </span>
                   <small class="mode-switch-hint">點擊切換｜單場 BO3</small>
                 </button>
+                <button id="mobileOnlineBattleButton" class="online-battle-button mobile-online-battle-button" type="button" aria-haspopup="dialog" aria-expanded="false">
+                  <span class="online-battle-row">
+                    <span class="online-battle-signal" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <strong>網路對戰</strong>
+                  </span>
+                  <small>建立／加入房間</small>
+                </button>
                 <div class="mobile-character-footer-actions">
                   <button id="mobileMusicSelectButton" class="music-select-button mobile-music-select-button" type="button" aria-haspopup="dialog" aria-expanded="false">
                     <span>歌曲選擇</span>
@@ -299,6 +313,102 @@
                   <button type="button" class="music-track-option" data-music-track="sniper" role="option"><span>Architect of Ruin</span><small>沃伊德</small></button>
                   <button type="button" class="music-track-option default-track-option" data-music-track="default" role="option"><span>預設</span><small>跟隨玩家角色</small></button>
                   <button type="button" class="music-track-option random-track-option" data-music-track="random" role="option"><span>隨機</span><small>每場隨機選曲</small></button>
+                </div>
+              </section>
+            </div>
+
+            <div id="onlineRoomOverlay" class="online-room-overlay" role="dialog" aria-modal="true" aria-labelledby="onlineRoomTitle" aria-hidden="true">
+              <button id="onlineRoomBackdrop" class="online-room-backdrop" type="button" aria-label="關閉網路對戰視窗"></button>
+              <section class="online-room-panel" aria-describedby="onlineRoomDescription">
+                <header class="online-room-header">
+                  <div>
+                    <p>ONLINE BATTLE</p>
+                    <h3 id="onlineRoomTitle">網路對戰房間</h3>
+                  </div>
+                  <button id="onlineRoomCloseButton" class="online-room-close" type="button" aria-label="關閉網路對戰視窗">×</button>
+                </header>
+
+                <p id="onlineRoomDescription" class="online-room-description">房號與密碼由系統隨機產生。房主只要把資料傳給對手，不必自行設定。</p>
+
+                <div class="online-room-tabs" role="tablist" aria-label="網路對戰房間操作">
+                  <button id="onlineCreateTab" class="online-room-tab active" type="button" role="tab" aria-selected="true" aria-controls="onlineCreateView">建立房間</button>
+                  <button id="onlineJoinTab" class="online-room-tab" type="button" role="tab" aria-selected="false" aria-controls="onlineJoinView">加入房間</button>
+                </div>
+
+                <div id="onlineCreateView" class="online-room-view active" role="tabpanel" aria-labelledby="onlineCreateTab">
+                  <section id="onlineCreateIntro" class="online-create-intro">
+                    <div class="online-room-emblem" aria-hidden="true"><span></span></div>
+                    <h4>建立私人對戰房</h4>
+                    <p>系統會自動生成一組房號與密碼。每個房間預留兩個玩家位置。</p>
+                    <button id="onlineCreateRoomButton" class="online-primary-button" type="button">建立新房間</button>
+                  </section>
+
+                  <section id="onlineHostLobby" class="online-host-lobby" hidden>
+                    <div class="online-room-created-badge"><span></span>ROOM CREATED</div>
+                    <div class="online-credential-grid" aria-label="房間連線資料">
+                      <article>
+                        <small>房間號碼</small>
+                        <strong id="onlineGeneratedRoom">NBR-XXXXXX</strong>
+                      </article>
+                      <article>
+                        <small>房間密碼</small>
+                        <strong id="onlineGeneratedPassword">----</strong>
+                      </article>
+                    </div>
+
+                    <div class="online-share-actions">
+                      <button id="onlineCopyRoomButton" type="button">複製房間資料</button>
+                      <button id="onlineShareRoomButton" type="button">分享給對手</button>
+                    </div>
+                    <p id="onlineCopyStatus" class="online-copy-status" role="status" aria-live="polite"></p>
+
+                    <div class="online-player-slots">
+                      <article class="online-player-slot connected">
+                        <span class="online-slot-light"></span>
+                        <div><small>PLAYER 1</small><strong>房主已連線</strong></div>
+                        <em>HOST</em>
+                      </article>
+                      <article class="online-player-slot waiting">
+                        <span class="online-slot-light"></span>
+                        <div><small>PLAYER 2</small><strong>等待對手加入</strong></div>
+                        <em>WAIT</em>
+                      </article>
+                    </div>
+
+                    <div class="online-waiting-line" aria-live="polite">
+                      <span class="online-waiting-dots"><i></i><i></i><i></i></span>
+                      等待對手輸入房號與密碼
+                    </div>
+
+                    <div class="online-lobby-actions">
+                      <button id="onlineRegenerateRoomButton" type="button">重新生成</button>
+                      <button id="onlineCancelRoomButton" class="online-danger-button" type="button">取消房間</button>
+                    </div>
+                  </section>
+                </div>
+
+                <div id="onlineJoinView" class="online-room-view" role="tabpanel" aria-labelledby="onlineJoinTab" hidden>
+                  <form id="onlineJoinForm" class="online-join-form" novalidate>
+                    <div class="online-join-heading">
+                      <span class="online-join-icon" aria-hidden="true">↗</span>
+                      <div><h4>加入私人房間</h4><p>輸入房主傳給你的房號與系統密碼。</p></div>
+                    </div>
+
+                    <label for="onlineJoinRoomCode">房間號碼</label>
+                    <div class="online-input-shell">
+                      <span>ROOM</span>
+                      <input id="onlineJoinRoomCode" name="room" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="例如 NBR-7K3M9Q" />
+                    </div>
+
+                    <label for="onlineJoinPassword">房間密碼</label>
+                    <div class="online-input-shell">
+                      <span>PASS</span>
+                      <input id="onlineJoinPassword" name="password" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="4 位數密碼" />
+                    </div>
+
+                    <p id="onlineJoinStatus" class="online-join-status" role="status" aria-live="polite">第二階段接上 Cloudflare 後，這裡會直接連入房主的等待室。</p>
+                    <button id="onlineJoinRoomButton" class="online-primary-button" type="submit">加入房間</button>
+                  </form>
                 </div>
               </section>
             </div>
@@ -564,13 +674,14 @@
   </section>
     <script defer src="js/character-content.js?v=50bundle"></script>
     <script defer src="js/character-story.js?v=86shared"></script>
-    <script defer src="js/character-select.js?v=93-2-desktop-viewport-autofit"></script>
+    <script defer src="js/character-select.js?v=93-3-online-room-ui"></script>
     <script defer src="js/character-ai-profiles.js?v=91supportai"></script>
     <script defer src="js/support-system.js?v=91supportdualrage-layout31"></script>
     <script defer src="js/character-portraits.js?v=52thumb"></script>
     <script defer src="js/character-avatar-renderer.js?v=52domimg"></script>
     <script defer src="js/feedback.js?v=79sfxphase2"></script>
     <script defer src="js/music-selector.js?v=86shared"></script>
+    <script defer src="js/online-battle.js?v=93-3-online-room-ui"></script>
     <script defer src="js/settings-ui.js?v=91supportdualrage"></script>
     <script defer src="js/battle-ultimate-hud.js?v=92battleonly1"></script>
     <script defer src="js/mobile-controls.js?v=91supportdualrage-layout31"></script>
