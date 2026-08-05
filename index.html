@@ -3,8 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <!-- 部署 Cloudflare Worker 後，把 content 改成實際 workers.dev 網址。 -->
+  <meta name="neon-online-worker" content="" />
   <title>Neon Brick Battle｜霓虹破陣</title>
-  <link rel="stylesheet" href="style.css?v=93-3-online-room-ui" />
+  <link rel="stylesheet" href="style.css?v=93-4-cloudflare-room-live" />
   <!-- v54: 提早預載六張角色大頭貼縮圖，讓網路環境下也能盡快完成解碼，
        降低玩家極早期就出大絕時「圖片還沒準備好」的機率。
        就算沒下載完，大絕 HUD 仍會安全退回球體 icon，不影響遊戲運作。 -->
@@ -363,21 +365,21 @@
                     <p id="onlineCopyStatus" class="online-copy-status" role="status" aria-live="polite"></p>
 
                     <div class="online-player-slots">
-                      <article class="online-player-slot connected">
+                      <article class="online-player-slot connected" data-online-slot="host">
                         <span class="online-slot-light"></span>
-                        <div><small>PLAYER 1</small><strong>房主已連線</strong></div>
-                        <em>HOST</em>
+                        <div><small>PLAYER 1</small><strong data-online-status="host">正在連接 Cloudflare</strong></div>
+                        <em data-online-badge="host">HOST</em>
                       </article>
-                      <article class="online-player-slot waiting">
+                      <article class="online-player-slot waiting" data-online-slot="guest">
                         <span class="online-slot-light"></span>
-                        <div><small>PLAYER 2</small><strong>等待對手加入</strong></div>
-                        <em>WAIT</em>
+                        <div><small>PLAYER 2</small><strong data-online-status="guest">等待對手加入</strong></div>
+                        <em data-online-badge="guest">WAIT</em>
                       </article>
                     </div>
 
                     <div class="online-waiting-line" aria-live="polite">
                       <span class="online-waiting-dots"><i></i><i></i><i></i></span>
-                      等待對手輸入房號與密碼
+                      <span data-online-waiting-text>正在建立即時連線</span>
                     </div>
 
                     <div class="online-lobby-actions">
@@ -406,9 +408,44 @@
                       <input id="onlineJoinPassword" name="password" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="4 位數密碼" />
                     </div>
 
-                    <p id="onlineJoinStatus" class="online-join-status" role="status" aria-live="polite">第二階段接上 Cloudflare 後，這裡會直接連入房主的等待室。</p>
+                    <p id="onlineJoinStatus" class="online-join-status" role="status" aria-live="polite">輸入正確房號與密碼後，會透過 Cloudflare 即時加入房主等待室。</p>
                     <button id="onlineJoinRoomButton" class="online-primary-button" type="submit">加入房間</button>
                   </form>
+
+                  <section id="onlineGuestLobby" class="online-host-lobby online-guest-lobby" hidden>
+                    <div class="online-room-created-badge"><span></span>ROOM CONNECTED</div>
+                    <div class="online-credential-grid online-guest-credential-grid" aria-label="已加入的房間">
+                      <article>
+                        <small>房間號碼</small>
+                        <strong id="onlineJoinedRoom">NBR-XXXXXX</strong>
+                      </article>
+                      <article>
+                        <small>你的席位</small>
+                        <strong>PLAYER 2</strong>
+                      </article>
+                    </div>
+
+                    <div class="online-player-slots">
+                      <article class="online-player-slot waiting" data-online-slot="host">
+                        <span class="online-slot-light"></span>
+                        <div><small>PLAYER 1</small><strong data-online-status="host">正在確認房主連線</strong></div>
+                        <em data-online-badge="host">HOST</em>
+                      </article>
+                      <article class="online-player-slot connected" data-online-slot="guest">
+                        <span class="online-slot-light"></span>
+                        <div><small>PLAYER 2</small><strong data-online-status="guest">你已加入房間</strong></div>
+                        <em data-online-badge="guest">YOU</em>
+                      </article>
+                    </div>
+
+                    <div class="online-waiting-line" aria-live="polite">
+                      <span class="online-waiting-dots"><i></i><i></i><i></i></span>
+                      <span data-online-waiting-text>正在建立即時連線</span>
+                    </div>
+
+                    <p id="onlineGuestStatus" class="online-join-status is-valid" role="status" aria-live="polite">已取得房間席位，正在連接 WebSocket。</p>
+                    <button id="onlineLeaveRoomButton" class="online-primary-button online-leave-button" type="button">離開房間</button>
+                  </section>
                 </div>
               </section>
             </div>
@@ -674,14 +711,14 @@
   </section>
     <script defer src="js/character-content.js?v=50bundle"></script>
     <script defer src="js/character-story.js?v=86shared"></script>
-    <script defer src="js/character-select.js?v=93-3-online-room-ui"></script>
+    <script defer src="js/character-select.js?v=93-4-cloudflare-room-live"></script>
     <script defer src="js/character-ai-profiles.js?v=91supportai"></script>
     <script defer src="js/support-system.js?v=91supportdualrage-layout31"></script>
     <script defer src="js/character-portraits.js?v=52thumb"></script>
     <script defer src="js/character-avatar-renderer.js?v=52domimg"></script>
     <script defer src="js/feedback.js?v=79sfxphase2"></script>
     <script defer src="js/music-selector.js?v=86shared"></script>
-    <script defer src="js/online-battle.js?v=93-3-online-room-ui"></script>
+    <script defer src="js/online-battle.js?v=93-4-cloudflare-room-live"></script>
     <script defer src="js/settings-ui.js?v=91supportdualrage"></script>
     <script defer src="js/battle-ultimate-hud.js?v=92battleonly1"></script>
     <script defer src="js/mobile-controls.js?v=91supportdualrage-layout31"></script>

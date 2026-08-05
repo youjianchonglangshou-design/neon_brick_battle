@@ -8665,3 +8665,41 @@ body.online-room-open{overflow:hidden!important;}
   .online-credential-grid{grid-template-columns:1fr;}
   .online-share-actions,.online-lobby-actions{grid-template-columns:1fr;}
 }
+
+
+/* v93.4: Cloudflare Durable Object + WebSocket room states */
+.online-battle-button.is-connected{
+  border-color:rgba(82,255,195,.72)!important;
+  background:linear-gradient(135deg,rgba(24,195,144,.24),rgba(75,67,205,.28))!important;
+  box-shadow:0 0 18px rgba(47,255,190,.16),inset 0 0 13px rgba(255,255,255,.035)!important;
+}
+.online-battle-button.is-connected > small{color:#75ffd4!important;}
+.online-player-slot.disconnected .online-slot-light{
+  border:1px solid #ffc05d;
+  background:#6e542c;
+  box-shadow:0 0 10px rgba(255,181,69,.42);
+  animation:onlineRoomPulse .9s ease-in-out infinite alternate;
+}
+.online-player-slot.disconnected em{border-color:rgba(255,194,90,.28);color:#ffd083;}
+.online-guest-lobby{margin-top:0;}
+.online-guest-credential-grid{grid-template-columns:1.25fr .75fr;}
+.online-leave-button{
+  width:100%;
+  margin-top:0;
+  border-color:rgba(255,118,139,.46);
+  background:linear-gradient(105deg,rgba(134,35,70,.92),rgba(89,46,130,.92));
+  color:#fff1f4;
+  box-shadow:0 0 19px rgba(255,66,105,.12);
+}
+.online-leave-button:hover{box-shadow:0 0 25px rgba(255,66,105,.22);}
+.online-primary-button:disabled,
+.online-share-actions button:disabled,
+.online-lobby-actions button:disabled{
+  cursor:wait;
+  opacity:.62;
+  transform:none!important;
+  box-shadow:none!important;
+}
+@media (max-width:390px){
+  .online-guest-credential-grid{grid-template-columns:1fr;}
+}
