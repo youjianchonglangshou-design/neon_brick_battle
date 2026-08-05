@@ -30,6 +30,7 @@
   const joinForm = get("onlineJoinForm");
   const joinButton = get("onlineJoinRoomButton");
   const joinRoomInput = get("onlineJoinRoomCode");
+  const refreshRoomListButton = get("onlineRefreshRoomList");
   const joinPasswordInput = get("onlineJoinPassword");
   const joinStatus = get("onlineJoinStatus");
   const guestStatus = get("onlineGuestStatus");
@@ -56,6 +57,9 @@
   let activeMatch = null;
   let lastHeartbeatSentAt = 0;
   let heartbeatTimer = 0;
+  let roomListTimer = 0;
+  let roomListLoading = false;
+  let availableRooms = [];
 
   function normalizeWorkerBaseUrl(value) {
     const raw = String(value || "").trim().replace(/\/+$/, "");
@@ -162,6 +166,11 @@
     joinView?.classList.toggle("active", !createActive);
     if (createView) createView.hidden = !createActive;
     if (joinView) joinView.hidden = createActive;
+    if (createActive) stopRoomListPolling();
+    else {
+      refreshRoomList({ silent: true });
+      startRoomListPolling();
+    }
     if (focus) (createActive ? createTab : joinRoomInput)?.focus?.();
   }
 
@@ -184,6 +193,7 @@
     document.body.classList.remove("online-room-open");
     setExpanded(false);
     clearTemporaryStatus();
+    stopRoomListPolling();
     activeTrigger?.focus?.();
     activeTrigger = null;
   }
@@ -224,7 +234,7 @@
     if (passwordOutput) passwordOutput.textContent = "----";
     if (joinedRoomOutput) joinedRoomOutput.textContent = "NBR-XXXXXX";
     setCopyStatus("");
-    setJoinStatus("輸入正確房號與密碼後，會透過 Cloudflare 即時加入房主等待室。", "neutral");
+    setJoinStatus("從清單選擇房主告訴你的房號，再輸入 4 位數密碼。", "neutral");
     setGuestStatus("已離開房間。", "neutral");
     updateAllSlots(null);
     updateTriggerState();
@@ -245,8 +255,76 @@
     return token.slice(0, 6) ? `NBR-${token.slice(0, 6)}` : "";
   }
 
-  function updateJoinRoomInput() {
+  function stopRoomListPolling() {
+    if (roomListTimer) window.clearInterval(roomListTimer);
+    roomListTimer = 0;
+  }
+
+  function startRoomListPolling() {
+    stopRoomListPolling();
+    roomListTimer = window.setInterval(() => {
+      if (!overlay.classList.contains("show") || joinView?.hidden || currentSession) return;
+      refreshRoomList({ silent: true });
+    }, 4000);
+  }
+
+  function renderRoomOptions(rooms, preferredCode = "") {
     if (!joinRoomInput) return;
+    const previous = preferredCode || joinRoomInput.value || "";
+    const safeRooms = (Array.isArray(rooms) ? rooms : [])
+      .filter((room) => /^NBR-[A-Z2-9]{6}$/.test(String(room?.code || "")))
+      .slice(0, 50);
+    availableRooms = safeRooms;
+    joinRoomInput.textContent = "";
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = safeRooms.length ? "請選擇房主告訴你的房號" : "目前沒有可加入的房間";
+    joinRoomInput.appendChild(placeholder);
+    for (const room of safeRooms) {
+      const option = document.createElement("option");
+      option.value = room.code;
+      const ageMinutes = Math.max(0, Math.floor((Date.now() - Number(room.createdAt || Date.now())) / 60000));
+      option.textContent = ageMinutes > 0 ? `${room.code}｜建立 ${ageMinutes} 分鐘` : `${room.code}｜剛建立`;
+      joinRoomInput.appendChild(option);
+    }
+    if (safeRooms.some((room) => room.code === previous)) joinRoomInput.value = previous;
+    else if (safeRooms.length === 1) joinRoomInput.value = safeRooms[0].code;
+  }
+
+  async function refreshRoomList({ silent = false } = {}) {
+    if (roomListLoading || currentSession || !requireWorker("join")) return availableRooms;
+    roomListLoading = true;
+    if (refreshRoomListButton) {
+      refreshRoomListButton.disabled = true;
+      refreshRoomListButton.setAttribute("aria-busy", "true");
+    }
+    const previous = joinRoomInput?.value || "";
+    if (!silent) setJoinStatus("正在讀取可加入的房間…", "neutral");
+    try {
+      const payload = await apiRequest("/api/rooms", { method: "GET" });
+      renderRoomOptions(payload.rooms || [], previous);
+      if (!silent) {
+        setJoinStatus(
+          availableRooms.length ? `找到 ${availableRooms.length} 個可加入房間，請選擇房號並輸入密碼。` : "目前沒有可加入房間，請房主先建立房間。",
+          availableRooms.length ? "valid" : "neutral"
+        );
+      }
+      return availableRooms;
+    } catch (error) {
+      renderRoomOptions([], previous);
+      if (!silent) setJoinStatus(error?.message || "無法取得房間列表。", "error");
+      return [];
+    } finally {
+      roomListLoading = false;
+      if (refreshRoomListButton) {
+        refreshRoomListButton.disabled = false;
+        refreshRoomListButton.removeAttribute("aria-busy");
+      }
+    }
+  }
+
+  function updateJoinRoomInput() {
+    if (!joinRoomInput || joinRoomInput.tagName === "SELECT") return;
     const cursorAtEnd = joinRoomInput.selectionStart === joinRoomInput.value.length;
     const normalized = normalizeRoomCode(joinRoomInput.value);
     joinRoomInput.value = normalized;
@@ -755,7 +833,7 @@
     const password = joinPasswordInput?.value || "";
 
     if (!/^NBR-[A-Z2-9]{6}$/.test(roomCode)) {
-      setJoinStatus("房號格式不完整，請輸入 NBR- 加 6 位英數字。", "error");
+      setJoinStatus("請先從下拉選單選擇房主告訴你的房號。", "error");
       joinRoomInput?.focus();
       return;
     }
@@ -791,6 +869,7 @@
       connectSocket(session);
     } catch (error) {
       setJoinStatus(error?.message || "無法加入房間。", "error");
+      if ([404, 409, 410].includes(Number(error?.status))) refreshRoomList({ silent: true });
     } finally {
       setButtonLoading(joinButton, false);
     }
@@ -917,7 +996,7 @@
     }
     if (event.key !== "Tab") return;
     const focusable = [...overlay.querySelectorAll(
-      'button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), [tabindex]:not([tabindex="-1"])'
+      'button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), select:not([disabled]):not([hidden]), [tabindex]:not([tabindex="-1"])'
     )].filter((element) => element.offsetParent !== null);
     if (!focusable.length) return;
     const first = focusable[0];
@@ -956,12 +1035,14 @@
   leaveButton?.addEventListener("click", leaveRoom);
   copyRoomButton?.addEventListener("click", copyRoomInfo);
   shareRoomButton?.addEventListener("click", shareRoomInfo);
-  joinRoomInput?.addEventListener("input", updateJoinRoomInput);
+  joinRoomInput?.addEventListener("change", updateJoinRoomInput);
+  refreshRoomListButton?.addEventListener("click", () => refreshRoomList({ silent: false }));
   joinPasswordInput?.addEventListener("input", updatePasswordInput);
   joinForm?.addEventListener("submit", submitJoin);
   document.addEventListener("keydown", handleKeydown);
   window.addEventListener("online", () => {
     if (currentSession && !socket) connectSocket(currentSession, { restored: true });
+    else if (!joinView?.hidden) refreshRoomList({ silent: true });
   });
   window.addEventListener("neon-online-character-adapter-ready", () => {
     if (currentRoomState) syncCharacterLobby(currentRoomState);
@@ -988,6 +1069,7 @@
     getRoom: () => currentRoom ? { ...currentRoom } : null,
     getSession: () => currentSession ? { ...currentSession, token: undefined } : null,
     getConnectionState: () => currentRoomState ? { ...currentRoomState } : null,
+    refreshRoomList,
     publishLobbySelection,
     toggleReady,
     sendInput,

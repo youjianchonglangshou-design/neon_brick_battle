@@ -4340,19 +4340,40 @@
   }
 
   function collidePaddle(paddle, isAI) {
-    const dx = puck.x - paddle.x;
-    const dy = puck.y - paddle.y;
-    const dist = Math.hypot(dx, dy);
     const radius = getPaddleRadius(paddle);
-    const minDist = radius + puckRadius;
+    const onlineBridge = window.NeonOnlineGameBridge;
+    const remoteGrace = isAI && onlineBridge?.isHostAuthority?.()
+      ? Math.max(0, Number(onlineBridge.getRemoteCollisionGrace?.()) || 0)
+      : 0;
+    const baseMinDist = radius + puckRadius;
+    const minDist = baseMinDist + remoteGrace;
+    const startX = Number.isFinite(paddle.px) ? paddle.px : paddle.x;
+    const startY = Number.isFinite(paddle.py) ? paddle.py : paddle.y;
+    const segmentX = paddle.x - startX;
+    const segmentY = paddle.y - startY;
+    const segmentLengthSq = segmentX * segmentX + segmentY * segmentY;
+    const t = segmentLengthSq > 0.001
+      ? clamp(((puck.x - startX) * segmentX + (puck.y - startY) * segmentY) / segmentLengthSq, 0, 1)
+      : 1;
+    const contactX = startX + segmentX * t;
+    const contactY = startY + segmentY * t;
+    let dx = puck.x - contactX;
+    let dy = puck.y - contactY;
+    let dist = Math.hypot(dx, dy);
 
-    if (dist >= minDist || dist === 0) return;
+    if (dist >= minDist) return;
+    if (dist < 0.001) {
+      const fallbackLength = Math.hypot(puck.vx, puck.vy) || 1;
+      dx = -puck.vx / fallbackLength;
+      dy = -puck.vy / fallbackLength;
+      dist = 1;
+    }
 
     const nx = dx / dist;
     const ny = dy / dist;
 
-    puck.x = paddle.x + nx * minDist;
-    puck.y = paddle.y + ny * minDist;
+    puck.x = contactX + nx * baseMinDist;
+    puck.y = contactY + ny * baseMinDist;
 
     const incoming = puck.vx * nx + puck.vy * ny;
 
@@ -4714,11 +4735,11 @@
     suppressPublish: false,
   };
 
-  // v93.6.2: ball/paddle motion and guest input are synchronized at ~30 Hz.
-  // The heavier brick-wall payload stays at ~15 Hz to reduce JSON overhead.
-  const ONLINE_SNAPSHOT_INTERVAL_MS = 33;
+  // v93.6.3: motion snapshots and PLAYER 2 input run at ~45 Hz.
+  // Brick walls remain ~15 Hz because they change less often and carry a larger payload.
+  const ONLINE_SNAPSHOT_INTERVAL_MS = 22;
   const ONLINE_BRICK_SNAPSHOT_INTERVAL_MS = 66;
-  const ONLINE_INPUT_INTERVAL_MS = 33;
+  const ONLINE_INPUT_INTERVAL_MS = 22;
   const ONLINE_ROUND_RESTART_DELAY_MS = 1500;
   const ONLINE_SNAPSHOT_STALE_MS = 1800;
   const ONLINE_REMOTE_INPUT_STALE_MS = 1400;
@@ -4731,7 +4752,7 @@
     startDeadline: 0,
     started: false,
     localStartedAt: 0,
-    remoteInput: { x: W / 2, y: H * 0.78, active: false, seq: 0, receivedAt: 0 },
+    remoteInput: { x: W / 2, y: H * 0.78, vx: 0, vy: 0, active: false, contact: false, seq: 0, sentAt: 0, receivedAt: 0, lagMs: 0, contactUntil: 0 },
     snapshotTarget: null,
     lastSnapshotSeq: 0,
     lastSnapshotAt: 0,
@@ -4739,6 +4760,7 @@
     lastBrickSnapshotSentAt: 0,
     lastInputSentAt: 0,
     inputSeq: 0,
+    lastInputSample: { x: W / 2, y: H * 0.78, at: 0 },
     snapshotSeq: 0,
     roundRestartAt: 0,
     roundWinnerSide: null,
@@ -5078,13 +5100,13 @@
     const target = onlineBattleMode.snapshotTarget;
     if (!target) return;
     const age = Math.max(0, performance.now() - target.receivedAt);
-    // v93.6.2: shorter prediction and faster convergence match the 30 Hz stream.
-    const frameLead = Math.min(2.8, age / 16.67);
+    // v93.6.3: 45 Hz stream uses a shorter lead and faster visual convergence.
+    const frameLead = Math.min(2.2, age / 16.67);
     const puckTargetX = (target.puck?.x || W / 2) + (target.puck?.vx || 0) * frameLead;
     const puckTargetY = (target.puck?.y || centerY) + (target.puck?.vy || 0) * frameLead;
-    const remoteEase = Math.min(1, 0.46 * dt);
-    const puckEase = Math.min(1, 0.62 * dt);
-    const correctionEase = Math.min(0.36, 0.11 * dt);
+    const remoteEase = Math.min(1, 0.56 * dt);
+    const puckEase = Math.min(1, 0.72 * dt);
+    const correctionEase = Math.min(0.42, 0.14 * dt);
 
     if (target.ai) {
       ai.x += (target.ai.x - ai.x) * remoteEase;
@@ -5094,7 +5116,12 @@
     }
     if (target.player) {
       const distance = Math.hypot(target.player.x - player.x, target.player.y - player.y);
-      const ease = distance > 90 ? Math.min(0.62, 0.22 * dt) : correctionEase;
+      const localControlActive = Boolean(pointer.active || window.AirHockeyMobileControls?.getAxis?.()?.active);
+      // PLAYER 2 keeps immediate local control. The delayed host echo only performs
+      // gentle reconciliation, unless the two positions have clearly diverged.
+      const ease = localControlActive
+        ? (distance > 190 ? Math.min(0.22, 0.07 * dt) : Math.min(0.035, 0.012 * dt))
+        : (distance > 110 ? Math.min(0.42, 0.16 * dt) : correctionEase);
       player.x += (target.player.x - player.x) * ease;
       player.y += (target.player.y - player.y) * ease;
     }
@@ -5106,19 +5133,34 @@
     clampToTable(ai, "top");
   }
 
+  function getOnlineRemoteCollisionGrace() {
+    if (!isOnlineHostAuthority()) return 0;
+    const input = onlineBattleMode.remoteInput || {};
+    const lag = Math.max(0, Math.min(220, Number(input.lagMs) || onlineBattleMode.latencyMs * 0.5 || 0));
+    const speed = Math.min(36, Math.hypot(Number(input.vx) || 0, Number(input.vy) || 0));
+    const contactBoost = performance.now() < (input.contactUntil || 0) ? 10 : 0;
+    return clamp(7 + lag * 0.055 + speed * 0.22 + contactBoost, 7, 28);
+  }
+
   function moveOnlineRemotePaddle(dt) {
     ai.px = ai.x;
     ai.py = ai.y;
     const input = onlineBattleMode.remoteInput;
-    const stale = performance.now() - (input.receivedAt || 0) > ONLINE_REMOTE_INPUT_STALE_MS;
-    const guestX = stale ? (W - ai.x) : input.x;
-    const guestY = stale ? (H - ai.y) : input.y;
+    const now = performance.now();
+    const stale = now - (input.receivedAt || 0) > ONLINE_REMOTE_INPUT_STALE_MS;
+    const transitMs = Math.max(0, Math.min(150, Number(input.lagMs) || 0));
+    const localAgeMs = Math.max(0, Math.min(80, now - (input.receivedAt || now)));
+    const leadFrames = Math.min(7.5, (transitMs * 0.72 + localAgeMs + ONLINE_INPUT_INTERVAL_MS) / 16.67);
+    const predictedGuestX = stale ? (W - ai.x) : input.x + (Number(input.vx) || 0) * leadFrames;
+    const predictedGuestY = stale ? (H - ai.y) : input.y + (Number(input.vy) || 0) * leadFrames;
+    const guestX = clamp(predictedGuestX, rail + paddleRadius, W - rail - paddleRadius);
+    const guestY = clamp(predictedGuestY, centerY + paddleRadius, BOTTOM_BRICK_Y - paddleRadius - 12);
     const targetX = W - guestX;
     const targetY = H - guestY;
     const dx = targetX - ai.x;
     const dy = targetY - ai.y;
     const distance = Math.hypot(dx, dy);
-    const maxStep = 25 * dt;
+    const maxStep = (input.contact ? 38 : 31) * dt;
     if (distance > 0.01) {
       const step = Math.min(distance, maxStep);
       ai.x += (dx / distance) * step;
@@ -5130,13 +5172,36 @@
     spawnPaddleGhost(ai);
   }
 
+  function consumeOnlineCadence(field, now, interval) {
+    const last = Number(onlineBattleMode[field]) || 0;
+    if (!last) {
+      onlineBattleMode[field] = now;
+      return true;
+    }
+    const elapsed = now - last;
+    if (elapsed < interval) return false;
+    onlineBattleMode[field] = last + interval * Math.max(1, Math.floor(elapsed / interval));
+    return true;
+  }
+
   function sendOnlineGuestInput(now) {
     if (!isOnlineGuestReplica() || !onlineBattleMode.started) return;
-    if (now - onlineBattleMode.lastInputSentAt < ONLINE_INPUT_INTERVAL_MS) return;
-    onlineBattleMode.lastInputSentAt = now;
+    if (!consumeOnlineCadence("lastInputSentAt", now, ONLINE_INPUT_INTERVAL_MS)) return;
+    const sample = onlineBattleMode.lastInputSample || { x: player.x, y: player.y, at: now };
+    const sampleElapsedFrames = Math.max(0.45, (now - (sample.at || now - 16.67)) / 16.67);
+    const sampledVx = (player.x - sample.x) / sampleElapsedFrames;
+    const sampledVy = (player.y - sample.y) / sampleElapsedFrames;
+    const vx = clamp((Number(player.vx) || 0) * 0.72 + sampledVx * 0.28, -42, 42);
+    const vy = clamp((Number(player.vy) || 0) * 0.72 + sampledVy * 0.28, -42, 42);
+    const contactDistance = getPaddleRadius(player) + puckRadius + 22;
+    const contact = state.gameState === GAME_STATE.PLAYING && puck.y >= centerY - 40 && Math.hypot(puck.x - player.x, puck.y - player.y) <= contactDistance;
+    onlineBattleMode.lastInputSample = { x: player.x, y: player.y, at: now };
     window.NeonOnlineBattleUI?.sendInput?.({
       x: player.x,
       y: player.y,
+      vx,
+      vy,
+      contact,
       active: Boolean(pointer.active || window.AirHockeyMobileControls?.getAxis?.()?.active),
       seq: ++onlineBattleMode.inputSeq,
       sentAt: Date.now(),
@@ -5180,10 +5245,8 @@
         }
       }
 
-      if (onlineBattleMode.started && now - onlineBattleMode.lastSnapshotSentAt >= ONLINE_SNAPSHOT_INTERVAL_MS) {
-        const includeBricks = now - onlineBattleMode.lastBrickSnapshotSentAt >= ONLINE_BRICK_SNAPSHOT_INTERVAL_MS;
-        onlineBattleMode.lastSnapshotSentAt = now;
-        if (includeBricks) onlineBattleMode.lastBrickSnapshotSentAt = now;
+      if (onlineBattleMode.started && consumeOnlineCadence("lastSnapshotSentAt", now, ONLINE_SNAPSHOT_INTERVAL_MS)) {
+        const includeBricks = consumeOnlineCadence("lastBrickSnapshotSentAt", now, ONLINE_BRICK_SNAPSHOT_INTERVAL_MS);
         window.NeonOnlineBattleUI?.sendSnapshot?.(buildOnlineSnapshot({ includeBricks }));
       }
       if (
@@ -5235,6 +5298,7 @@
     onlineBattleMode.lastBrickSnapshotSentAt = 0;
     onlineBattleMode.lastInputSentAt = 0;
     onlineBattleMode.inputSeq = 0;
+    onlineBattleMode.lastInputSample = { x: player.x, y: player.y, at: performance.now() };
     onlineBattleMode.snapshotSeq = 0;
     onlineBattleMode.roundRestartAt = 0;
     onlineBattleMode.roundWinnerSide = null;
@@ -5284,12 +5348,20 @@
     if (!isOnlineHostAuthority()) return;
     const seq = Number(input.seq) || 0;
     if (seq && seq <= (onlineBattleMode.remoteInput.seq || 0)) return;
+    const receivedAt = performance.now();
+    const lagMs = input.sentAt ? clamp(Date.now() - Number(input.sentAt), 0, 300) : onlineBattleMode.latencyMs * 0.5;
     onlineBattleMode.remoteInput = {
       x: clamp(Number(input.x) || W / 2, rail + paddleRadius, W - rail - paddleRadius),
       y: clamp(Number(input.y) || H * 0.78, centerY + paddleRadius, BOTTOM_BRICK_Y - paddleRadius - 12),
+      vx: clamp(Number(input.vx) || 0, -42, 42),
+      vy: clamp(Number(input.vy) || 0, -42, 42),
       active: Boolean(input.active),
+      contact: Boolean(input.contact),
       seq,
-      receivedAt: performance.now(),
+      sentAt: Number(input.sentAt) || 0,
+      receivedAt,
+      lagMs,
+      contactUntil: Boolean(input.contact) ? receivedAt + 125 : (onlineBattleMode.remoteInput.contactUntil || 0),
     };
   }
 
@@ -6843,6 +6915,7 @@
     isHostAuthority: isOnlineHostAuthority,
     isGuestReplica: isOnlineGuestReplica,
     moveRemotePaddle: moveOnlineRemotePaddle,
+    getRemoteCollisionGrace: getOnlineRemoteCollisionGrace,
     scheduleRoundRestart: scheduleOnlineRoundRestart,
     getState: () => ({ ...onlineBattleMode }),
   });

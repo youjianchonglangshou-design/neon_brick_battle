@@ -6,7 +6,7 @@
   <!-- 部署 Cloudflare Worker 後，把 content 改成實際 workers.dev 網址。 -->
   <meta name="neon-online-worker" content="https://neon-brick-battle-online.youjianchonglangshou.workers.dev" />
   <title>Neon Brick Battle｜霓虹破陣</title>
-  <link rel="stylesheet" href="style.css?v=93-6-online-realtime" />
+  <link rel="stylesheet" href="style.css?v=93-6-3-room-list-45hz" />
   <!-- v54: 提早預載六張角色大頭貼縮圖，讓網路環境下也能盡快完成解碼，
        降低玩家極早期就出大絕時「圖片還沒準備好」的機率。
        就算沒下載完，大絕 HUD 仍會安全退回球體 icon，不影響遊戲運作。 -->
@@ -411,13 +411,16 @@
                   <form id="onlineJoinForm" class="online-join-form" novalidate>
                     <div class="online-join-heading">
                       <span class="online-join-icon" aria-hidden="true">↗</span>
-                      <div><h4>加入私人房間</h4><p>輸入房主傳給你的房號與系統密碼。</p></div>
+                      <div><h4>加入私人房間</h4><p>從清單選擇房主告訴你的房號，再輸入 4 位數密碼。</p></div>
                     </div>
 
-                    <label for="onlineJoinRoomCode">房間號碼</label>
-                    <div class="online-input-shell">
+                    <label for="onlineJoinRoomCode">選擇房間</label>
+                    <div class="online-input-shell online-room-select-shell">
                       <span>ROOM</span>
-                      <input id="onlineJoinRoomCode" name="room" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="例如 NBR-7K3M9Q" />
+                      <select id="onlineJoinRoomCode" name="room" aria-label="可加入的房間">
+                        <option value="">正在讀取可加入房間…</option>
+                      </select>
+                      <button id="onlineRefreshRoomList" class="online-room-refresh-button" type="button" aria-label="重新整理房間列表" title="重新整理房間列表">↻</button>
                     </div>
 
                     <label for="onlineJoinPassword">房間密碼</label>
@@ -426,7 +429,7 @@
                       <input id="onlineJoinPassword" name="password" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="4 位數密碼" />
                     </div>
 
-                    <p id="onlineJoinStatus" class="online-join-status" role="status" aria-live="polite">輸入正確房號與密碼後，會透過 Cloudflare 即時加入房主等待室。</p>
+                    <p id="onlineJoinStatus" class="online-join-status" role="status" aria-live="polite">選擇房號並輸入正確密碼後，會透過 Cloudflare 即時加入房主等待室。</p>
                     <button id="onlineJoinRoomButton" class="online-primary-button" type="submit">加入房間</button>
                   </form>
 
@@ -736,11 +739,11 @@
     <script defer src="js/character-avatar-renderer.js?v=52domimg"></script>
     <script defer src="js/feedback.js?v=93-6-host-music"></script>
     <script defer src="js/music-selector.js?v=86shared"></script>
-    <script defer src="js/online-battle.js?v=93-6-online-realtime"></script>
+    <script defer src="js/online-battle.js?v=93-6-3-room-list-45hz"></script>
     <script defer src="js/settings-ui.js?v=91supportdualrage"></script>
     <script defer src="js/battle-ultimate-hud.js?v=92battleonly1"></script>
     <script defer src="js/mobile-controls.js?v=91supportdualrage-layout31"></script>
-    <script defer src="js/main.js?v=93-6-2-round-resume-30hz"></script>
+    <script defer src="js/main.js?v=93-6-3-guest-assist-45hz"></script>
     <script defer src="js/renderer/render-profile-mobile.js?v=89"></script>
     <script defer src="js/renderer/render-profile-desktop.js?v=89"></script>
     <script defer src="js/renderer/effects-mobile.js?v=89"></script>

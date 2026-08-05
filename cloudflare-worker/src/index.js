@@ -11,6 +11,7 @@ const JOIN_BLOCK_MS = 30_000;
 const JOIN_MAX_FAILURES = 5;
 const START_DELAY_MS = 4200;
 const MAX_REALTIME_MESSAGE_BYTES = 64 * 1024;
+const DIRECTORY_OBJECT_NAME = "__NEON_ROOM_DIRECTORY__";
 
 export default {
   async fetch(request, env) {
@@ -30,10 +31,14 @@ export default {
       return json({
         ok: true,
         service: "neon-brick-battle-online",
-        version: "93.6",
+        version: "93.6.3",
         realtime: true,
         now: Date.now(),
       }, 200, cors);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/rooms") {
+      return listAvailableRooms(env, cors);
     }
 
     if (request.method === "POST" && url.pathname === "/api/rooms") {
@@ -67,6 +72,15 @@ export default {
     return json({ error: "Not found" }, 404, cors);
   },
 };
+
+function directoryStub(env) {
+  return env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(DIRECTORY_OBJECT_NAME));
+}
+
+async function listAvailableRooms(env, cors) {
+  const response = await directoryStub(env).fetch("https://room.internal/internal/directory/list", { method: "GET" });
+  return withCors(response, cors);
+}
 
 async function createRoom(env, cors) {
   for (let attempt = 0; attempt < MAX_CREATE_ATTEMPTS; attempt += 1) {
@@ -185,7 +199,10 @@ function sanitizeInput(input) {
   return {
     x: Math.max(0, Math.min(900, x)),
     y: Math.max(600, Math.min(1200, y)),
+    vx: Math.max(-42, Math.min(42, Number(input.vx) || 0)),
+    vy: Math.max(-42, Math.min(42, Number(input.vy) || 0)),
     active: Boolean(input.active),
+    contact: Boolean(input.contact),
     seq: Math.max(0, Math.floor(Number(input.seq) || 0)),
     sentAt: Math.max(0, Math.floor(Number(input.sentAt) || 0)),
   };
@@ -203,6 +220,9 @@ export class GameRoom extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname === "/internal/directory/list" && request.method === "GET") return this.directoryList();
+    if (url.pathname === "/internal/directory/register" && request.method === "POST") return this.directoryRegister(request);
+    if (url.pathname === "/internal/directory/unregister" && request.method === "POST") return this.directoryUnregister(request);
     if (url.pathname === "/internal/create" && request.method === "POST") return this.create(request);
     if (url.pathname === "/internal/join" && request.method === "POST") return this.join(request);
     if (url.pathname === "/internal/leave" && request.method === "POST") return this.leave(request);
@@ -245,6 +265,7 @@ export class GameRoom extends DurableObject {
       match: null,
     };
     await this.saveRoom(room);
+    await this.setDirectoryAvailability(room, true);
     return json({
       ok: true,
       room: { code, password, createdAt: room.createdAt, expiresAt: room.expiresAt },
@@ -288,6 +309,7 @@ export class GameRoom extends DurableObject {
     room.match = null;
     this.touch(room);
     await this.saveRoom(room);
+    await this.setDirectoryAvailability(room, false);
     await this.broadcastState(room);
     return json({
       ok: true,
@@ -312,6 +334,7 @@ export class GameRoom extends DurableObject {
     room.match = null;
     this.touch(room);
     await this.saveRoom(room);
+    await this.setDirectoryAvailability(room, true);
     this.closeRoleSockets("guest", 4002, "Guest left room");
     await this.broadcastState(room);
     return json({ ok: true });
@@ -404,6 +427,7 @@ export class GameRoom extends DurableObject {
       room.match = null;
       this.touch(room);
       await this.saveRoom(room);
+      await this.setDirectoryAvailability(room, true);
       webSocket.close(4002, "Guest left room");
       await this.broadcastState(room);
       return;
@@ -553,6 +577,67 @@ export class GameRoom extends DurableObject {
     }
   }
 
+  async directoryList() {
+    const now = Date.now();
+    const directory = await this.ctx.storage.get("directory") || {};
+    let changed = false;
+    for (const [code, entry] of Object.entries(directory)) {
+      if (!ROOM_CODE_PATTERN.test(code) || Number(entry?.expiresAt) <= now) {
+        delete directory[code];
+        changed = true;
+      }
+    }
+    if (changed) await this.ctx.storage.put("directory", directory);
+    await this.scheduleDirectoryAlarm(directory);
+    const rooms = Object.values(directory)
+      .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
+      .slice(0, 50)
+      .map(({ code, createdAt, expiresAt }) => ({ code, createdAt, expiresAt }));
+    return json({ ok: true, rooms, serverNow: now });
+  }
+
+  async directoryRegister(request) {
+    const input = await safeJson(request);
+    const code = String(input.code || "").toUpperCase();
+    const createdAt = Math.max(0, Number(input.createdAt) || Date.now());
+    const expiresAt = Math.max(Date.now() + 30_000, Number(input.expiresAt) || Date.now() + 30_000);
+    if (!ROOM_CODE_PATTERN.test(code)) return json({ error: "房號格式錯誤。" }, 400);
+    const directory = await this.ctx.storage.get("directory") || {};
+    directory[code] = { code, createdAt, expiresAt };
+    await this.ctx.storage.put("directory", directory);
+    await this.scheduleDirectoryAlarm(directory);
+    return json({ ok: true });
+  }
+
+  async directoryUnregister(request) {
+    const input = await safeJson(request);
+    const code = String(input.code || "").toUpperCase();
+    const directory = await this.ctx.storage.get("directory") || {};
+    if (directory[code]) {
+      delete directory[code];
+      await this.ctx.storage.put("directory", directory);
+    }
+    await this.scheduleDirectoryAlarm(directory);
+    return json({ ok: true });
+  }
+
+  async scheduleDirectoryAlarm(directory) {
+    const expiries = Object.values(directory || {}).map((entry) => Number(entry?.expiresAt) || 0).filter((value) => value > Date.now());
+    if (expiries.length) await this.ctx.storage.setAlarm(Math.min(...expiries));
+  }
+
+  async setDirectoryAvailability(room, available) {
+    if (!room?.code || room.code === DIRECTORY_OBJECT_NAME) return;
+    const path = available ? "/internal/directory/register" : "/internal/directory/unregister";
+    try {
+      await directoryStub(this.env).fetch(`https://room.internal${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: room.code, createdAt: room.createdAt, expiresAt: room.expiresAt }),
+      });
+    } catch (_) {}
+  }
+
   async webSocketClose() {
     const room = await this.ctx.storage.get("room");
     if (room && room.status !== "closed") await this.broadcastState(room);
@@ -564,7 +649,10 @@ export class GameRoom extends DurableObject {
 
   async alarm() {
     const room = await this.ctx.storage.get("room");
-    if (!room) return;
+    if (!room) {
+      await this.directoryList();
+      return;
+    }
     if (room.expiresAt > Date.now()) {
       await this.ctx.storage.setAlarm(room.expiresAt);
       return;
@@ -679,6 +767,7 @@ export class GameRoom extends DurableObject {
       room.expiresAt = Date.now();
       await this.ctx.storage.put("room", room);
     }
+    if (room) await this.setDirectoryAvailability(room, false);
     const payload = JSON.stringify({ type: "room-closed", reason });
     for (const webSocket of this.ctx.getWebSockets()) {
       try { webSocket.send(payload); } catch (_) {}
